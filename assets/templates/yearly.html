@@ -509,12 +509,10 @@
           <div class="stat">
             <div class="stat-label">不同谱面</div>
             <div class="stat-value">{{ "{:,}".format(data.unique_maps) }}<span class="unit">张</span></div>
-            <div class="stat-sub">平均每张 {{ "%.2f"|format(data.count / (data.unique_maps or 1)) }} 次</div>
           </div>
           <div class="stat">
             <div class="stat-label">平均准确率</div>
             <div class="stat-value">{{ "%.2f"|format(data.avg_acc) }}<span class="unit">%</span></div>
-            <div class="stat-sub">SS {{ data.ss_count }} 次</div>
           </div>
           <div class="stat">
             <div class="stat-label">零 Miss</div>
