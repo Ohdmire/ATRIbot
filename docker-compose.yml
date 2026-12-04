@@ -18,6 +18,9 @@ services:
     # 不支持AVX的MongoDB版本
     # image: mongo:4.4.29-ubuntu2004
     image: mongo:latest
+    # 宿主机内存有限，默认会按 RAM 的一半开 WiredTiger cache(约7G)，
+    # 群年度总结这种大聚合会把 mongod 撑到 OOM 重启，这里限制到 2G。
+    command: ["mongod", "--wiredTigerCacheSizeGB", "2"]
     ports:
       - "27017:27017"
     volumes:

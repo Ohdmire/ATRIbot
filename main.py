@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from six import BytesIO
 
 import ATRIproxy
+from ATRIlib.DB.pipeline_yearly import precompute_yearly_stats
 
 with open("./log_config.ini", "r", encoding="utf-8") as f:
     logging.config.fileConfig(f)
@@ -41,7 +42,6 @@ class IName(BaseModel):
     is_old: Optional[bool] = False
     index: Optional[int] = 1
     cache: Optional[bool] = True
-    year: Optional[int] = None
 
 
 class ItemN(BaseModel):
@@ -57,7 +57,6 @@ class ItemN(BaseModel):
     index: Optional[int] = 1
     cache: Optional[bool] = True
     is_raw_news: Optional[bool] = False
-    year: Optional[int] = None
 
 
 scheduler = AsyncIOScheduler()
@@ -105,8 +104,14 @@ async def app_lifespan(app: FastAPI):
     scheduler.add_job(
         ATRIproxy.cleanup_brk_cache, trigger="interval", hours=1
     )  # 定时清理brk缓存
+    scheduler.add_job(
+        precompute_yearly_stats,
+        trigger="cron",
+        hour=5,
+        minute=0,
+        kwargs={"workers": 2},
+    )  # 每天预计算绑定用户的年度统计
     scheduler.start()
-    asyncio.create_task(asyncio.to_thread(ATRIproxy.ensure_yearly_indexes))
     yield
     logging.info("亚托莉，关闭!")
 
@@ -528,7 +533,16 @@ async def fetch_grouppp_draw(item: IName):
 
 @app.api_route("/qq/yearly", methods=["GET", "POST"])
 async def fetch_yearly(item: IName):
-    img_bytes = await ATRIproxy.format_yearly(item.qq_id, item.osuname, item.year)
+    img_bytes = await ATRIproxy.format_yearly(item.qq_id, item.osuname)
+    if type(img_bytes) is BytesIO:
+        return StreamingResponse(img_bytes, media_type="image/jpeg")
+    else:
+        return str(img_bytes)
+
+
+@app.api_route("/qq/yearly/refresh", methods=["GET", "POST"])
+async def refresh_yearly(item: IName):
+    img_bytes = await ATRIproxy.refresh_yearly(item.qq_id, item.osuname)
     if type(img_bytes) is BytesIO:
         return StreamingResponse(img_bytes, media_type="image/jpeg")
     else:
@@ -537,9 +551,7 @@ async def fetch_yearly(item: IName):
 
 @app.api_route("/qq/yearly/group", methods=["GET", "POST"])
 async def fetch_yearly_group(item: ItemN):
-    img_bytes = await ATRIproxy.format_yearly_group(
-        item.group_id, item.group_member_list, item.year, item.cache
-    )
+    img_bytes = await ATRIproxy.format_yearly_group(item.group_id)
     if type(img_bytes) is BytesIO:
         return StreamingResponse(img_bytes, media_type="image/jpeg")
     else:

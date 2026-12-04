@@ -75,8 +75,11 @@ from ATRIlib.tdba import calculate_tdba, calculate_tdba_sim
 from ATRIlib.TOOLS.CommonTools import sort_dict_by_value
 from ATRIlib.update import update_user_avatar
 from ATRIlib.whatif import calculate_pp, calculate_rank
-from ATRIlib.DB.pipeline_yearly import ensure_yearly_indexes
-from ATRIlib.yearly import calculate_group_yearly, calculate_user_yearly
+from ATRIlib.yearly import (
+    calculate_group_yearly,
+    calculate_user_yearly,
+    refresh_user_yearly,
+)
 from utils import get_bpstruct, get_userstruct_automatically
 
 GROUP_PP_PAGE_SIZE = 10
@@ -782,30 +785,21 @@ async def format_special_medal(qq_id, osuname):
     return img
 
 
-async def format_yearly(qq_id, osuname, year=None):
+async def format_yearly(qq_id, osuname):
     userstruct = await get_userstruct_automatically(qq_id, osuname)
-    user_id = userstruct["id"]
-    # 先更新一次bp，把最新的成绩写入score表
-    await get_bpstruct(user_id)
 
-    img = await calculate_user_yearly(userstruct, year)
-
-    return img
+    # 纯聚合，不做 bp 刷新，尽量快
+    return await calculate_user_yearly(userstruct)
 
 
-async def format_yearly_group(group_id, group_member_list, year=None, cache=True):
+async def format_yearly_group(group_id):
 
-    before_query = None
-    if group_member_list:
-        before_query = lambda: format_job_update_group_list(
-            group_id, group_member_list
-        )
+    return await calculate_group_yearly(group_id)
 
-    result = await calculate_group_yearly(
-        group_id, year=year, cache=cache, before_query=before_query
-    )
 
-    return result
+async def refresh_yearly(qq_id, osuname):
+    userstruct = await get_userstruct_automatically(qq_id, osuname)
+    return await refresh_user_yearly(userstruct)
 
 
 async def format_download_medal():

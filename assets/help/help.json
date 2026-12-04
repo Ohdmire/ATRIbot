@@ -256,6 +256,20 @@
       ]
     },
     {
+      "command": "刷新年度总结",
+      "aliases": [],
+      "params": [
+        "(*username)"
+      ],
+      "description": "重算个人今年的年度统计并重新出图（忽略当天缓存）",
+      "examples": [
+        "!刷新年度总结 ATRI1024"
+      ],
+      "note": [
+        "需要立即刷新数据时使用，会重新查库并渲染"
+      ]
+    },
+    {
       "command": "whatif",
       "aliases": [
         "wif/wi"

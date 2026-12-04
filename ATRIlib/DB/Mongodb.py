@@ -58,6 +58,7 @@ db_yesterday = Mongodb('yesterday')
 db_beatmaptype = Mongodb('beatmaptype')
 db_unrankscore = Mongodb('unrankscore')
 db_user_daily = Mongodb('user_daily')
+db_yearly_stats = Mongodb('yearly_stats')
 
 # 写入unrankscore
 def update_db_unrankscore(scoredata):

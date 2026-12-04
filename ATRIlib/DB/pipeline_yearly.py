@@ -1,23 +1,16 @@
-from .Mongodb import db_bind, db_group, db_score, db_user
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+from .Mongodb import db_bind, db_group, db_score, db_user, db_yearly_stats
 
 # 年度统计按北京时间(UTC+8)划分自然年
 YEAR_TIMEZONE = "+08:00"
-_indexes_ensured = False
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 
-def ensure_yearly_indexes():
-    global _indexes_ensured
-    if _indexes_ensured:
-        return
-    try:
-        db_score.collection.create_index(
-            [("user_id", 1), ("ended_at", 1)],
-            name="idx_user_ended_at",
-            background=True,
-        )
-        _indexes_ensured = True
-    except Exception:
-        pass
+def _current_year():
+    return datetime.now(BEIJING_TZ).year
 
 
 def _year_range(year):
@@ -128,103 +121,200 @@ def _rank_facet():
 
 
 def _top_pp_facet(limit):
+    # $topN 只在内存里维护 N 条候选，避免对全部成绩做一次完整 $sort
     return [
         {"$match": {"y_pp": {"$gt": 0}, "beatmap_id": {"$ne": None}}},
-        {"$sort": {"y_pp": -1}},
-        {"$limit": limit},
         {
-            "$project": {
-                "_id": 0,
-                "user_id": 1,
-                "beatmap_id": 1,
-                "pp": "$y_pp",
-                "rank": 1,
-                "accuracy": 1,
-                "max_combo": 1,
-                "mods": "$y_mods",
-                "miss": "$y_miss",
-                "ended_at": {"$ifNull": ["$ended_at", "$created_at"]},
-            }
-        },
-    ]
-
-
-def get_user_yearly_pass_stats(user_id, year):
-    ensure_yearly_indexes()
-
-    pipeline = _base_stages([user_id], year) + [
-        {
-            "$facet": {
-                "summary": [
-                    {
-                        "$group": {
-                            "_id": None,
-                            "count": {"$sum": 1},
-                            "avg_acc": {"$avg": "$accuracy"},
-                            "min_acc": {"$min": "$accuracy"},
-                            "max_acc": {"$max": "$accuracy"},
-                            "max_combo": {"$max": "$max_combo"},
-                            "total_hits": {"$sum": "$y_hits"},
-                            "total_miss": {"$sum": "$y_miss"},
-                            "zero_miss": {
-                                "$sum": {"$cond": [{"$eq": ["$y_miss", 0]}, 1, 0]}
-                            },
-                            "ss_count": {
-                                "$sum": {"$cond": [{"$in": ["$rank", ["X", "XH"]]}, 1, 0]}
-                            },
-                            "first_at": {"$min": {"$ifNull": ["$ended_at", "$created_at"]}},
-                            "last_at": {"$max": {"$ifNull": ["$ended_at", "$created_at"]}},
-                        }
+            "$group": {
+                "_id": None,
+                "docs": {
+                    "$topN": {
+                        "n": limit,
+                        "sortBy": {"y_pp": -1},
+                        "output": {
+                            "user_id": "$user_id",
+                            "beatmap_id": "$beatmap_id",
+                            "pp": "$y_pp",
+                            "rank": "$rank",
+                            "accuracy": "$accuracy",
+                            "max_combo": "$max_combo",
+                            "mods": "$y_mods",
+                            "miss": "$y_miss",
+                            "ended_at": {"$ifNull": ["$ended_at", "$created_at"]},
+                        },
                     }
-                ],
-                "unique_maps": [
-                    {"$group": {"_id": "$beatmap_id"}},
-                    {"$count": "count"},
-                ],
-                "ranks": _rank_facet(),
-                "months": _month_facet(),
-                "active_days": [
-                    {"$match": {"y_date": {"$ne": None}}},
-                    {
-                        "$group": {
-                            "_id": {
-                                "$dateToString": {
-                                    "format": "%Y-%m-%d",
-                                    "date": "$y_date",
-                                    "timezone": YEAR_TIMEZONE,
-                                }
-                            },
-                            "count": {"$sum": 1},
-                        }
-                    },
-                    {"$sort": {"count": -1, "_id": 1}},
-                ],
-                "top_pp": _top_pp_facet(5),
-                "most_played_maps": [
-                    {
-                        "$group": {
-                            "_id": "$beatmap_id",
-                            "count": {"$sum": 1},
-                            "best_pp": {"$max": "$y_pp"},
-                        }
-                    },
-                    {"$sort": {"count": -1, "best_pp": -1}},
-                    {"$limit": 5},
-                ],
-                "mods": [
-                    {"$unwind": "$y_mods"},
-                    # CL 是lazer转换stable成绩自带的mod，没有统计意义
-                    {"$match": {"y_mods": {"$nin": ["CL", None]}}},
-                    {"$group": {"_id": "$y_mods", "count": {"$sum": 1}}},
-                    {"$sort": {"count": -1}},
-                    {"$limit": 8},
-                ],
+                },
             }
         },
+        {"$unwind": "$docs"},
+        {"$replaceRoot": {"newRoot": "$docs"}},
     ]
 
+
+def _stats_id(user_id, year):
+    return f"{user_id}_{year}"
+
+
+def _user_facet():
+    return {
+        "summary": [
+            {
+                "$group": {
+                    "_id": None,
+                    "count": {"$sum": 1},
+                    "avg_acc": {"$avg": "$accuracy"},
+                    "acc_sum": {"$sum": "$accuracy"},
+                    "acc_n": {"$sum": {"$cond": [{"$isNumber": "$accuracy"}, 1, 0]}},
+                    "min_acc": {"$min": "$accuracy"},
+                    "max_acc": {"$max": "$accuracy"},
+                    "max_combo": {"$max": "$max_combo"},
+                    "total_hits": {"$sum": "$y_hits"},
+                    "total_miss": {"$sum": "$y_miss"},
+                    "zero_miss": {
+                        "$sum": {"$cond": [{"$eq": ["$y_miss", 0]}, 1, 0]}
+                    },
+                    "ss_count": {
+                        "$sum": {"$cond": [{"$in": ["$rank", ["X", "XH"]]}, 1, 0]}
+                    },
+                    "first_at": {"$min": {"$ifNull": ["$ended_at", "$created_at"]}},
+                    "last_at": {"$max": {"$ifNull": ["$ended_at", "$created_at"]}},
+                }
+            }
+        ],
+        "ranks": _rank_facet(),
+        "months": _month_facet(),
+        "active_days": [
+            {"$match": {"y_date": {"$ne": None}}},
+            {
+                "$group": {
+                    "_id": {
+                        "$dateToString": {
+                            "format": "%Y-%m-%d",
+                            "date": "$y_date",
+                            "timezone": YEAR_TIMEZONE,
+                        }
+                    },
+                    "count": {"$sum": 1},
+                }
+            },
+            {"$sort": {"count": -1, "_id": 1}},
+        ],
+        "top_pp": _top_pp_facet(5),
+        "most_played_maps": [
+            {
+                "$group": {
+                    "_id": "$beatmap_id",
+                    "count": {"$sum": 1},
+                    "best_pp": {"$max": "$y_pp"},
+                }
+            },
+            {"$sort": {"count": -1, "best_pp": -1}},
+            {"$limit": 5},
+        ],
+        "mods": [
+            {"$unwind": "$y_mods"},
+            # CL 是lazer转换stable成绩自带的mod，没有统计意义
+            {"$match": {"y_mods": {"$nin": ["CL", None]}}},
+            {"$group": {"_id": "$y_mods", "count": {"$sum": 1}}},
+            {"$sort": {"count": -1}},
+        ],
+        # 群年度要按谱面跨用户合并，这里存全量 (谱面, 次数)
+        "map_counts": [{"$group": {"_id": "$beatmap_id", "count": {"$sum": 1}}}],
+    }
+
+
+def _compute_user_yearly_pass_stats(user_id, year):
+    pipeline = _base_stages([user_id], year) + [{"$facet": _user_facet()}]
     result = list(db_score.collection.aggregate(pipeline, allowDiskUse=True))
     return result[0] if result else None
+
+
+def _save_user_stats(user_id, year, raw):
+    maps = [
+        [item.get("_id"), item.get("count", 0)]
+        for item in raw.get("map_counts") or []
+    ]
+    doc = {
+        "_id": _stats_id(user_id, year),
+        "user_id": user_id,
+        "year": year,
+        "updated_at": datetime.now(BEIJING_TZ).isoformat(),
+        "summary": raw.get("summary") or [],
+        "unique_maps": [{"count": len(maps)}],
+        "ranks": raw.get("ranks") or [],
+        "months": raw.get("months") or [],
+        "active_days": raw.get("active_days") or [],
+        "top_pp": raw.get("top_pp") or [],
+        "most_played_maps": raw.get("most_played_maps") or [],
+        "mods": raw.get("mods") or [],
+        "maps": maps,
+    }
+    db_yearly_stats.update({"_id": doc["_id"]}, {"$set": doc})
+    return doc
+
+
+def refresh_user_yearly_stats(user_id):
+    """重新计算某个用户当年的统计并写回，接口手动触发用。"""
+    year = _current_year()
+    raw = _compute_user_yearly_pass_stats(user_id, year)
+    if raw is None:
+        return None
+    return _save_user_stats(user_id, year, raw)
+
+
+def get_user_yearly_pass_stats(user_id):
+    """个人年度统计：优先读预计算表，没有就现算并写回。"""
+    year = _current_year()
+    # maps 只有群年度合并才用得到，个人查询不传，省流量
+    doc = db_yearly_stats.collection.find_one(
+        {"_id": _stats_id(user_id, year)}, {"maps": 0}
+    )
+    if doc:
+        doc["mods"] = (doc.get("mods") or [])[:8]
+        return doc
+    return refresh_user_yearly_stats(user_id)
+
+
+def precompute_yearly_stats(user_ids=None, workers=4):
+    """预计算所有绑定用户当年的年度统计，供个人/群年度直接读取。"""
+    year = _current_year()
+    if user_ids is None:
+        user_ids = [
+            item["user_id"]
+            for item in db_bind.collection.find({}, {"user_id": 1})
+            if item.get("user_id")
+        ]
+    user_ids = list(dict.fromkeys(user_ids))
+    if not user_ids:
+        return 0
+
+    logging.info(f"开始预计算 {year} 年年度统计，共 {len(user_ids)} 人")
+    done = 0
+    failed = 0
+
+    def work(user_id):
+        # 单个用户失败不影响整批，下次跑会自动补齐
+        try:
+            raw = _compute_user_yearly_pass_stats(user_id, year)
+            if raw is not None:
+                _save_user_stats(user_id, year, raw)
+        except Exception as e:
+            logging.warning(f"预计算用户 {user_id} 的 {year} 年年度统计失败: {e!r}")
+            return None
+        return user_id
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for result in pool.map(work, user_ids):
+            done += 1
+            if result is None:
+                failed += 1
+            if done % 200 == 0:
+                logging.info(
+                    f"年度统计预计算进度 {done}/{len(user_ids)}，失败 {failed}"
+                )
+
+    logging.info(f"{year} 年年度统计预计算完成，共 {done} 人，失败 {failed}")
+    return done - failed
 
 
 def get_group_user_ids(group_id):
@@ -239,85 +329,126 @@ def get_group_user_ids(group_id):
     return list({bind["user_id"] for bind in bind_list if bind.get("user_id")})
 
 
-def get_group_yearly_pass_stats(user_ids, year):
-    ensure_yearly_indexes()
+def _load_stats(user_ids, year):
+    ids = [_stats_id(uid, year) for uid in user_ids]
+    # 只取合并需要的字段，active_days / unique_maps 这些不传
+    projection = {
+        "_id": 1,
+        "user_id": 1,
+        "summary": 1,
+        "months": 1,
+        "ranks": 1,
+        "mods": 1,
+        "top_pp": 1,
+        "maps": 1,
+    }
+    return {
+        doc["user_id"]: doc
+        for doc in db_yearly_stats.collection.find(
+            {"_id": {"$in": ids}}, projection
+        )
+    }
 
-    pipeline = _base_stages(user_ids, year) + [
-        {
-            "$facet": {
-                "summary": [
-                    {
-                        "$group": {
-                            "_id": None,
-                            "count": {"$sum": 1},
-                            "avg_acc": {"$avg": "$accuracy"},
-                            "total_hits": {"$sum": "$y_hits"},
-                            "zero_miss": {
-                                "$sum": {"$cond": [{"$eq": ["$y_miss", 0]}, 1, 0]}
-                            },
-                            "ss_count": {
-                                "$sum": {"$cond": [{"$in": ["$rank", ["X", "XH"]]}, 1, 0]}
-                            },
-                        }
-                    }
-                ],
-                "unique_maps": [
-                    {"$group": {"_id": "$beatmap_id"}},
-                    {"$count": "count"},
-                ],
-                "ranks": _rank_facet(),
-                "months": _month_facet(),
-                "hot_maps": [
-                    {"$match": {"beatmap_id": {"$ne": None}}},
-                    {
-                        "$group": {
-                            "_id": "$beatmap_id",
-                            "players": {"$addToSet": "$user_id"},
-                            "count": {"$sum": 1},
-                        }
-                    },
-                    {
-                        "$project": {
-                            "count": 1,
-                            "player_count": {"$size": "$players"},
-                        }
-                    },
-                    # 按pass过的人数排序，人数相同时按pass次数排序
-                    {"$sort": {"player_count": -1, "count": -1, "_id": 1}},
-                    {"$limit": 5},
-                ],
-                "top_players": [
-                    {
-                        "$group": {
-                            "_id": "$user_id",
-                            "count": {"$sum": 1},
-                            "ss_count": {
-                                "$sum": {"$cond": [{"$in": ["$rank", ["X", "XH"]]}, 1, 0]}
-                            },
-                        }
-                    },
-                    {"$sort": {"count": -1, "_id": 1}},
-                ],
-                "top_pp": _top_pp_facet(3),
-                "mods": [
-                    {"$unwind": "$y_mods"},
-                    {"$match": {"y_mods": {"$nin": ["CL", None]}}},
-                    {"$group": {"_id": "$y_mods", "count": {"$sum": 1}}},
-                    {"$sort": {"count": -1}},
-                    {"$limit": 8},
-                ],
+
+def _merge_user_stats(docs):
+    count = acc_sum = acc_n = total_hits = zero_miss = ss_count = 0
+    months, ranks, mods, hot = {}, {}, {}, {}
+    top_pp, top_players = [], []
+
+    for doc in docs:
+        summary = (doc.get("summary") or [{}])[0]
+        user_count = summary.get("count", 0)
+        count += user_count
+        acc_sum += summary.get("acc_sum") or 0
+        acc_n += summary.get("acc_n") or 0
+        total_hits += summary.get("total_hits") or 0
+        zero_miss += summary.get("zero_miss") or 0
+        ss_count += summary.get("ss_count") or 0
+
+        for item in doc.get("months") or []:
+            if item.get("_id") is not None:
+                months[item["_id"]] = months.get(item["_id"], 0) + item["count"]
+        for item in doc.get("ranks") or []:
+            if item.get("_id") is not None:
+                ranks[item["_id"]] = ranks.get(item["_id"], 0) + item["count"]
+        for item in doc.get("mods") or []:
+            if item.get("_id") is not None:
+                mods[item["_id"]] = mods.get(item["_id"], 0) + item["count"]
+
+        # 用户之间不重叠，按谱面累加即可得到全群精确的 pass 数和人数
+        for beatmap_id, plays in doc.get("maps") or []:
+            cur = hot.get(beatmap_id)
+            if cur is None:
+                hot[beatmap_id] = [plays, 1]
+            else:
+                cur[0] += plays
+                cur[1] += 1
+
+        top_pp.extend(doc.get("top_pp") or [])
+        if user_count:
+            top_players.append(
+                {
+                    "_id": doc["user_id"],
+                    "count": user_count,
+                    "ss_count": summary.get("ss_count") or 0,
+                }
+            )
+
+    top_pp.sort(key=lambda x: x.get("pp") or 0, reverse=True)
+    top_players.sort(key=lambda x: (-x["count"], x["_id"]))
+    hot_maps = sorted(
+        (
+            {"_id": beatmap_id, "count": plays, "player_count": players}
+            for beatmap_id, (plays, players) in hot.items()
+            if beatmap_id is not None
+        ),
+        key=lambda x: (-x["player_count"], -x["count"], x["_id"]),
+    )[:5]
+
+    return {
+        "summary": [
+            {
+                "count": count,
+                "avg_acc": (acc_sum / acc_n) if acc_n else 0.0,
+                "total_hits": total_hits,
+                "zero_miss": zero_miss,
+                "ss_count": ss_count,
             }
-        },
-    ]
+        ],
+        "unique_maps": [{"count": len(hot)}],
+        "ranks": sorted(
+            ({"_id": k, "count": v} for k, v in ranks.items()),
+            key=lambda x: -x["count"],
+        ),
+        "months": [{"_id": k, "count": months[k]} for k in sorted(months)],
+        "hot_maps": hot_maps,
+        "top_players": top_players,
+        "top_pp": top_pp[:3],
+        "mods": [
+            {"_id": k, "count": v}
+            for k, v in sorted(mods.items(), key=lambda kv: -kv[1])[:8]
+        ],
+    }
 
-    result = list(db_score.collection.aggregate(pipeline, allowDiskUse=True))
-    return result[0] if result else None
 
+def get_group_yearly_pass_stats(user_ids):
+    user_ids = list(dict.fromkeys(user_ids))
+    if not user_ids:
+        return None
 
-def get_usernames(user_ids):
+    year = _current_year()
+    docs = _load_stats(user_ids, year)
 
-    users = db_user.find({"id": {"$in": list(user_ids)}})
-    return {user["id"]: user.get("username", str(user["id"])) for user in users}
+    # 预计算表里没有的（新绑定用户等）现算并补进去
+    missing = [uid for uid in user_ids if uid not in docs]
+    for user_id in missing:
+        raw = _compute_user_yearly_pass_stats(user_id, year)
+        if raw is not None:
+            docs[user_id] = _save_user_stats(user_id, year, raw)
+
+    if not docs:
+        return None
+    return _merge_user_stats(list(docs.values()))
 
 
 def get_users_info(user_ids):
