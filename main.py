@@ -106,6 +106,7 @@ async def app_lifespan(app: FastAPI):
         ATRIproxy.cleanup_brk_cache, trigger="interval", hours=1
     )  # 定时清理brk缓存
     scheduler.start()
+    asyncio.create_task(asyncio.to_thread(ATRIproxy.ensure_yearly_indexes))
     yield
     logging.info("亚托莉，关闭!")
 

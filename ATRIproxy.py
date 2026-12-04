@@ -75,6 +75,7 @@ from ATRIlib.tdba import calculate_tdba, calculate_tdba_sim
 from ATRIlib.TOOLS.CommonTools import sort_dict_by_value
 from ATRIlib.update import update_user_avatar
 from ATRIlib.whatif import calculate_pp, calculate_rank
+from ATRIlib.DB.pipeline_yearly import ensure_yearly_indexes
 from ATRIlib.yearly import calculate_group_yearly, calculate_user_yearly
 from utils import get_bpstruct, get_userstruct_automatically
 

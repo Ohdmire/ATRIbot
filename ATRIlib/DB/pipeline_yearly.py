@@ -2,6 +2,22 @@ from .Mongodb import db_bind, db_group, db_score, db_user
 
 # 年度统计按北京时间(UTC+8)划分自然年
 YEAR_TIMEZONE = "+08:00"
+_indexes_ensured = False
+
+
+def ensure_yearly_indexes():
+    global _indexes_ensured
+    if _indexes_ensured:
+        return
+    try:
+        db_score.collection.create_index(
+            [("user_id", 1), ("ended_at", 1)],
+            name="idx_user_ended_at",
+            background=True,
+        )
+        _indexes_ensured = True
+    except Exception:
+        pass
 
 
 def _year_range(year):
@@ -16,18 +32,37 @@ def _base_stages(user_ids, year):
     start, end = _year_range(year)
     date_range = {"$gte": start, "$lt": end}
 
+    match_stage = {
+        "user_id": {"$in": user_ids},
+        # 只统计pass成绩
+        "passed": {"$ne": False},
+        "rank": {"$ne": "F"},
+    }
+    if year >= 2024:
+        # 2024年起成绩统一带 ended_at，直接命中 (user_id, ended_at) 复合索引
+        match_stage["ended_at"] = date_range
+    else:
+        match_stage["$or"] = [
+            {"ended_at": date_range},
+            {"ended_at": {"$exists": False}, "created_at": date_range},
+        ]
+
     return [
+        {"$match": match_stage},
+        # 提前裁剪无关大字段(beatmap/beatmapset等)，大幅降低后续$facet内存与传输开销
         {
-            "$match": {
-                "user_id": {"$in": user_ids},
-                # 新版成绩使用 ended_at，旧版成绩使用 created_at
-                "$or": [
-                    {"ended_at": date_range},
-                    {"ended_at": {"$exists": False}, "created_at": date_range},
-                ],
-                # 只统计pass成绩
-                "passed": {"$ne": False},
-                "rank": {"$ne": "F"},
+            "$project": {
+                "_id": 0,
+                "user_id": 1,
+                "beatmap_id": 1,
+                "pp": 1,
+                "rank": 1,
+                "accuracy": 1,
+                "max_combo": 1,
+                "mods": 1,
+                "statistics": 1,
+                "ended_at": 1,
+                "created_at": 1,
             }
         },
         {
@@ -115,6 +150,7 @@ def _top_pp_facet(limit):
 
 
 def get_user_yearly_pass_stats(user_id, year):
+    ensure_yearly_indexes()
 
     pipeline = _base_stages([user_id], year) + [
         {
@@ -202,6 +238,7 @@ def get_group_user_ids(group_id):
 
 
 def get_group_yearly_pass_stats(user_ids, year):
+    ensure_yearly_indexes()
 
     pipeline = _base_stages(user_ids, year) + [
         {
