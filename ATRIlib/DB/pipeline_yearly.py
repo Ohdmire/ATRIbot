@@ -209,7 +209,7 @@ def _user_facet():
                 }
             },
             {"$sort": {"count": -1, "best_pp": -1}},
-            {"$limit": 5},
+            {"$limit": 10},
         ],
         "mods": [
             {"$unwind": "$y_mods"},
@@ -271,7 +271,7 @@ def get_user_yearly_pass_stats(user_id):
     )
     if doc:
         doc["mods"] = (doc.get("mods") or [])[:8]
-        doc["top_pp"] = (doc.get("top_pp") or [])[:5]
+        doc["top_pp"] = (doc.get("top_pp") or [])[:10]
         return doc
     return refresh_user_yearly_stats(user_id)
 
@@ -395,7 +395,18 @@ def _merge_user_stats(docs):
                 }
             )
 
+    # 群榜每个玩家只保留自己最高的一次，避免一个人刷满整个榜单
     top_pp.sort(key=lambda x: x.get("pp") or 0, reverse=True)
+    seen_players, best_per_player = set(), []
+    for score in top_pp:
+        user_id = score.get("user_id")
+        if user_id in seen_players:
+            continue
+        seen_players.add(user_id)
+        best_per_player.append(score)
+        if len(best_per_player) >= 10:
+            break
+
     top_players.sort(key=lambda x: (-x["count"], x["_id"]))
     hot_maps = sorted(
         (
@@ -424,7 +435,7 @@ def _merge_user_stats(docs):
         "months": [{"_id": k, "count": months[k]} for k in sorted(months)],
         "hot_maps": hot_maps,
         "top_players": top_players,
-        "top_pp": top_pp[:10],
+        "top_pp": best_per_player,
         "mods": [
             {"_id": k, "count": v}
             for k, v in sorted(mods.items(), key=lambda kv: -kv[1])[:8]
