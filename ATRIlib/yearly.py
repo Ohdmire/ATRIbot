@@ -20,6 +20,10 @@ RANK_ORDER = ["XH", "X", "SH", "S", "A", "B", "C", "D"]
 # 群年度榜单长度（最勤奋玩家 / 最高PP）
 GROUP_TOP_N = 10
 
+# 同一时刻只允许一个个人/群年度任务，避免并发重复下载封面、头像
+_user_gate = asyncio.Semaphore(1)
+_group_gate = asyncio.Semaphore(1)
+
 
 # 谱面信息缓存，避免重复请求官网
 _beatmap_info_cache = {}
@@ -145,12 +149,23 @@ def _iso_to_date(value):
 async def calculate_user_yearly(userstruct):
 
     user_id = userstruct["id"]
-    year = _current_year()
     cache_path = _cache_path("user", user_id)
 
     if cache_path.exists():
         logging.info(f"命中个人年度总结当日缓存: {cache_path}")
         return _read_image(cache_path)
+
+    async with _user_gate:
+        if cache_path.exists():
+            logging.info(f"命中个人年度总结当日缓存: {cache_path}")
+            return _read_image(cache_path)
+        return await _build_user_yearly(userstruct, cache_path)
+
+
+async def _build_user_yearly(userstruct, cache_path):
+
+    user_id = userstruct["id"]
+    year = _current_year()
 
     # 只读一条预计算文档(毫秒级)，直接同步读即可
     raw = get_user_yearly_pass_stats(user_id)
@@ -270,6 +285,15 @@ async def calculate_group_yearly(group_id):
     if cache_path.exists():
         logging.info(f"命中本群年度总结当日缓存: {cache_path}")
         return _read_image(cache_path)
+
+    async with _group_gate:
+        if cache_path.exists():
+            logging.info(f"命中本群年度总结当日缓存: {cache_path}")
+            return _read_image(cache_path)
+        return await _build_group_yearly(group_id, year, cache_path)
+
+
+async def _build_group_yearly(group_id, year, cache_path):
 
     user_ids = get_group_user_ids(group_id)
     if not user_ids:
