@@ -176,36 +176,48 @@ async def calculate_user_yearly(userstruct, year=None):
     active_days = raw["active_days"]
     most_active_day = _first(active_days)
 
-    beatmap_ids = [s["beatmap_id"] for s in raw["top_pp"]]
-    beatmap_ids += [m["_id"] for m in raw["most_played_maps"]]
+    beatmap_ids = [s.get("beatmap_id") for s in raw["top_pp"] if s.get("beatmap_id")]
+    beatmap_ids += [m["_id"] for m in raw["most_played_maps"] if m.get("_id")]
     infos = await _fetch_beatmap_infos(beatmap_ids)
+    cover_tasks = {
+        bid: _ensure_cover(infos.get(bid))
+        for bid in set(beatmap_ids)
+        if infos.get(bid)
+    }
+    covers = (
+        dict(zip(cover_tasks.keys(), await asyncio.gather(*cover_tasks.values())))
+        if cover_tasks
+        else {}
+    )
 
     top_pp = []
     for score in raw["top_pp"]:
-        info = infos.get(score["beatmap_id"])
+        bid = score.get("beatmap_id")
+        info = infos.get(bid)
         top_pp.append(
             {
                 **score,
                 "accuracy": (score.get("accuracy") or 0) * 100,
                 "mods": [m for m in score.get("mods") or [] if m and m != "CL"],
                 "info": info,
-                "name": format_beatmap_name(info, score["beatmap_id"]),
-                "cover_src": await _ensure_cover(info),
+                "name": format_beatmap_name(info, bid),
+                "cover_src": covers.get(bid),
                 "date": _iso_to_date(score.get("ended_at")),
             }
         )
 
     most_played_maps = []
     for item in raw["most_played_maps"]:
-        info = infos.get(item["_id"])
+        bid = item["_id"]
+        info = infos.get(bid)
         most_played_maps.append(
             {
-                "beatmap_id": item["_id"],
+                "beatmap_id": bid,
                 "count": item["count"],
                 "best_pp": item.get("best_pp") or 0,
                 "info": info,
-                "name": format_beatmap_name(info, item["_id"]),
-                "cover_src": await _ensure_cover(info),
+                "name": format_beatmap_name(info, bid),
+                "cover_src": covers.get(bid),
             }
         )
 
@@ -277,40 +289,65 @@ async def calculate_group_yearly(group_id, year=None, cache=True, before_query=N
         unique_maps = _first(raw["unique_maps"], {}).get("count", 0)
         top_players_raw = raw["top_players"]
 
-        beatmap_ids = [m["_id"] for m in raw["hot_maps"]]
-        beatmap_ids += [s["beatmap_id"] for s in raw["top_pp"]]
+        beatmap_ids = [m["_id"] for m in raw["hot_maps"] if m.get("_id")]
+        beatmap_ids += [s.get("beatmap_id") for s in raw["top_pp"] if s.get("beatmap_id")]
         infos = await _fetch_beatmap_infos(beatmap_ids)
 
         related_user_ids = {p["_id"] for p in top_players_raw[:5]}
         related_user_ids |= {s["user_id"] for s in raw["top_pp"]}
         users_info = get_users_info(related_user_ids)
 
+        cover_tasks = {
+            bid: _ensure_cover(infos.get(bid))
+            for bid in set(beatmap_ids)
+            if infos.get(bid)
+        }
+        avatar_tasks = {
+            p["_id"]: _ensure_avatar(
+                users_info.get(p["_id"])
+                or {"id": p["_id"], "username": str(p["_id"]), "avatar_url": None}
+            )
+            for p in top_players_raw[:5]
+        }
+        covers = (
+            dict(zip(cover_tasks.keys(), await asyncio.gather(*cover_tasks.values())))
+            if cover_tasks
+            else {}
+        )
+        avatars = (
+            dict(zip(avatar_tasks.keys(), await asyncio.gather(*avatar_tasks.values())))
+            if avatar_tasks
+            else {}
+        )
+
         hot_maps = []
         for item in raw["hot_maps"]:
-            info = infos.get(item["_id"])
+            bid = item["_id"]
+            info = infos.get(bid)
             hot_maps.append(
                 {
-                    "beatmap_id": item["_id"],
+                    "beatmap_id": bid,
                     "count": item["count"],
                     "player_count": item["player_count"],
                     "info": info,
-                    "name": format_beatmap_name(info, item["_id"]),
-                    "cover_src": await _ensure_cover(info),
+                    "name": format_beatmap_name(info, bid),
+                    "cover_src": covers.get(bid),
                 }
             )
 
         top_players = []
         for player in top_players_raw[:5]:
-            uinfo = users_info.get(player["_id"]) or {
-                "id": player["_id"],
-                "username": str(player["_id"]),
+            uid = player["_id"]
+            uinfo = users_info.get(uid) or {
+                "id": uid,
+                "username": str(uid),
                 "avatar_url": None,
             }
             top_players.append(
                 {
-                    "user_id": player["_id"],
-                    "username": uinfo["username"],
-                    "avatar_src": await _ensure_avatar(uinfo),
+                    "user_id": uid,
+                    "username": uinfo.get("username") or str(uid),
+                    "avatar_src": avatars.get(uid),
                     "count": player["count"],
                     "ss_count": player.get("ss_count") or 0,
                 }
@@ -318,17 +355,18 @@ async def calculate_group_yearly(group_id, year=None, cache=True, before_query=N
 
         top_pp = []
         for score in raw["top_pp"]:
-            info = infos.get(score["beatmap_id"])
+            bid = score.get("beatmap_id")
+            info = infos.get(bid)
             uinfo = users_info.get(score["user_id"])
             top_pp.append(
                 {
                     **score,
-                    "username": uinfo["username"] if uinfo else str(score["user_id"]),
+                    "username": (uinfo.get("username") if uinfo else None) or str(score["user_id"]),
                     "accuracy": (score.get("accuracy") or 0) * 100,
                     "mods": [m for m in score.get("mods") or [] if m and m != "CL"],
                     "info": info,
-                    "name": format_beatmap_name(info, score["beatmap_id"]),
-                    "cover_src": await _ensure_cover(info),
+                    "name": format_beatmap_name(info, bid),
+                    "cover_src": covers.get(bid),
                     "date": _iso_to_date(score.get("ended_at")),
                 }
             )

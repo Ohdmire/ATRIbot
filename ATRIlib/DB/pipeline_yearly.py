@@ -94,7 +94,7 @@ def _rank_facet():
 
 def _top_pp_facet(limit):
     return [
-        {"$match": {"y_pp": {"$gt": 0}}},
+        {"$match": {"y_pp": {"$gt": 0}, "beatmap_id": {"$ne": None}}},
         {"$sort": {"y_pp": -1}},
         {"$limit": limit},
         {
@@ -229,6 +229,7 @@ def get_group_yearly_pass_stats(user_ids, year):
                 "ranks": _rank_facet(),
                 "months": _month_facet(),
                 "hot_maps": [
+                    {"$match": {"beatmap_id": {"$ne": None}}},
                     {
                         "$group": {
                             "_id": "$beatmap_id",
@@ -286,7 +287,7 @@ def get_users_info(user_ids):
     return {
         user["id"]: {
             "id": user["id"],
-            "username": user.get("username", str(user["id"])),
+            "username": user.get("username") or str(user["id"]),
             "avatar_url": user.get("avatar_url"),
         }
         for user in users
