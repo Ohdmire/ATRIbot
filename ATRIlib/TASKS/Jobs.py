@@ -60,9 +60,9 @@ def rate_limited(retries=3, delay=0, backoff=1, semaphore_value=100):
     return decorator
 
 @rate_limited()
-async def single_update_user(osuid):
+async def single_update_user(osuid, record_daily=False):
     userdata = await get_user_info_fromid(osuid)
-    update_user(userdata)
+    update_user(userdata, record_daily=record_daily)
     return userdata['id']
 
 
@@ -80,11 +80,11 @@ async def single_update_score(osuid, beatmap_id):
     return beatmap_id # 返回beatmap_id?
 
 
-async def multi_update_users_info_async(users_id_lists):
+async def multi_update_users_info_async(users_id_lists, record_daily=False):
     total_users = len(users_id_lists)
     start_time = time.time()
 
-    tasks = [single_update_user(user_id) for user_id in users_id_lists]
+    tasks = [single_update_user(user_id, record_daily=record_daily) for user_id in users_id_lists]
     result = await asyncio.gather(*tasks)
 
     end_time = time.time()

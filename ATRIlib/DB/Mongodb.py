@@ -1,5 +1,8 @@
+from datetime import datetime, timedelta, timezone
 from pymongo import MongoClient, UpdateOne
 from ATRIlib.Config.config import mongodb_uri
+
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 
 class Mongodb:
@@ -54,6 +57,7 @@ db_mostplayed = Mongodb('mostplayed')
 db_yesterday = Mongodb('yesterday')
 db_beatmaptype = Mongodb('beatmaptype')
 db_unrankscore = Mongodb('unrankscore')
+db_user_daily = Mongodb('user_daily')
 
 # 写入unrankscore
 def update_db_unrankscore(scoredata):
@@ -69,6 +73,26 @@ def update_db_user(userdata):
         {"id": userdata["id"]},  # 查询条件
         {"$set": userdata},  # 插入的数据
         upsert=True  # 如果不存在则插入
+    )
+
+
+# 按日期记录绑定用户统计数据（重点记录 statistics 字段）
+def update_db_user_daily(userdata, date_str=None):
+    now = datetime.now(BEIJING_TZ)
+    if date_str is None:
+        date_str = now.strftime("%Y-%m-%d")
+
+    doc = {
+        "user_id": userdata["id"],
+        "username": userdata.get("username"),
+        "date": date_str,
+        "updated_at": now.isoformat(),
+        "statistics": userdata.get("statistics") or {},
+    }
+    db_user_daily.update(
+        {"user_id": userdata["id"], "date": date_str},
+        {"$set": doc},
+        upsert=True,
     )
 
 # 写入到bp表

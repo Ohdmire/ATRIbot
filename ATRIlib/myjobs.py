@@ -77,10 +77,9 @@ async def job_update_all_user_bp():
 @throttle()
 async def job_update_all_bind_user_info():
     all_bind_users = db_bind.find('')
-    users_id_list = []
-
-    for i in all_bind_users:
-        users_id_list.append(i['user_id'])
+    users_id_list = list(
+        dict.fromkeys(i['user_id'] for i in all_bind_users if i.get('user_id'))
+    )
 
     raw = await multi_update_users_info_async(users_id_list)
 

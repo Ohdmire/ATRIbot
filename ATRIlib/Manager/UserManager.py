@@ -1,9 +1,17 @@
-from ATRIlib.DB.Mongodb import update_db_user, update_db_bind, bulk_update_db_score, update_db_bp
+from ATRIlib.DB.Mongodb import (
+    bulk_update_db_score,
+    update_db_bind,
+    update_db_bp,
+    update_db_user,
+    update_db_user_daily,
+)
 from ATRIlib.DB.Mongodb import db_score,db_bp
 # 更新用户信息
-def update_user(userdata):
+def update_user(userdata, record_daily=False):
 
     update_db_user(userdata)
+    if record_daily:
+        update_db_user_daily(userdata)
 
 # 更新绑定信息
 def update_bind(qq_id, userdata):
