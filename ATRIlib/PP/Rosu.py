@@ -8,6 +8,31 @@ from ATRIlib.Config import path_config
 beatmaps_path = path_config.beatmaps_path
 beatmaps_path_tmp = path_config.beatmaps_path_tmp
 
+def _build_map_attrs(beatmap, mods=None):
+    builder = rosu.BeatmapAttributesBuilder(map=beatmap)
+    if mods:
+        builder.set_mods(mods)
+        for mod in mods:
+            if isinstance(mod, dict) and mod.get("acronym") == "DA":
+                settings = mod.get("settings") or {}
+                if "approach_rate" in settings:
+                    builder.set_ar(settings["approach_rate"], False)
+                if "circle_size" in settings:
+                    builder.set_cs(settings["circle_size"], False)
+                if "overall_difficulty" in settings:
+                    builder.set_od(settings["overall_difficulty"], False)
+                if "drain_rate" in settings:
+                    builder.set_hp(settings["drain_rate"], False)
+    built = builder.build()
+    return {
+        "cs": built.cs,
+        "ar": built.ar,
+        "od": built.od,
+        "hp": built.hp,
+        "clock_rate": built.clock_rate,
+    }
+
+
 # 计算pp(ranked or unranked)
 async def calculate_pp_if_all(beatmap_id, mods, acc, combo, Temp=True):
 
@@ -69,6 +94,8 @@ async def calculate_pp_if_all(beatmap_id, mods, acc, combo, Temp=True):
     result['accpp'] = attrs.pp_accuracy
 
     result['difficulty'] = attrs.difficulty.stars
+    result['base_attrs'] = _build_map_attrs(map)
+    result['mod_attrs'] = _build_map_attrs(map, mods)
 
     return result
 

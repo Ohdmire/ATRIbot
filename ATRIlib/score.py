@@ -1,6 +1,6 @@
 from ATRIlib.API.PPYapiv2 import get_user_passrecent_info,get_user_scores_info
 from ATRIlib.PP.Rosu import fetch_beatmap_file_async_one,calculate_pp_if_all
-from ATRIlib.DRAW.draw_score import draw_result_screen
+from ATRIlib.DRAW.draw_pr_html import draw_pr_html
 from ATRIlib.Manager.ScoreManager import update_score_many
 
 
@@ -33,7 +33,7 @@ async def calculate_pr_score(user_id):
     if "miss" not in data["statistics"]:
         data["statistics"]["miss"] = 0
 
-    result = await draw_result_screen(data, ppresult)
+    result = await draw_pr_html(data, ppresult)
 
     return result
 
@@ -65,6 +65,6 @@ async def calculate_score(user_id, beatmap_id):
         ppresult = await calculate_pp_if_all(
             data["beatmap"]["id"], data["mods"], data["accuracy"] * 100, data["max_combo"], Temp=True)
 
-    result = await draw_result_screen(data, ppresult)
+    result = await draw_pr_html(data, ppresult)
 
     return result

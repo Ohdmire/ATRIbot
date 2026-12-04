@@ -25,6 +25,7 @@ beatmaps_path_tmp = Path('./data/beatmaps_tmp/')
 beatmap_rank_result_path = Path('./data/tmp/brk/')
 
 pr_template_file_path = Path('./assets/customPanels/result.svg')
+pr_html_template_file_path = Path('./assets/templates/pr.html')
 score_result_path = Path('./data/tmp/pr')
 result_svg_file_path = Path('./assets/customPanels/result.svg')
 result_result_path = Path('./data/tmp/pr')
