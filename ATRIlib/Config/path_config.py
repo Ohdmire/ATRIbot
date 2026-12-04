@@ -41,3 +41,6 @@ medal_html_template_file_path = Path('./assets/templates/medal.html')
 medal_result_path = Path('./data/tmp/medal')
 
 medal_pr_result_path = Path('./data/tmp/medal_pr')
+
+yearly_html_template_file_path = Path('./assets/templates/yearly.html')
+yearly_result_path = Path('./data/tmp/yearly')

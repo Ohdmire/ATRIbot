@@ -70,6 +70,7 @@ from ATRIlib.tdba import calculate_tdba, calculate_tdba_sim
 from ATRIlib.TOOLS.CommonTools import sort_dict_by_value
 from ATRIlib.update import update_user_avatar
 from ATRIlib.whatif import calculate_pp, calculate_rank
+from ATRIlib.yearly import calculate_group_yearly, calculate_user_yearly
 from utils import get_bpstruct, get_userstruct_automatically
 
 GROUP_PP_PAGE_SIZE = 10
@@ -773,6 +774,27 @@ async def format_special_medal(qq_id, osuname):
     img = draw_special_medal(raw_pass, raw_fc, username)
 
     return img
+
+
+async def format_yearly(qq_id, osuname, year=None):
+    userstruct = await get_userstruct_automatically(qq_id, osuname)
+    user_id = userstruct["id"]
+    # 先更新一次bp，把最新的成绩写入score表
+    await get_bpstruct(user_id)
+
+    img = await calculate_user_yearly(userstruct, year)
+
+    return img
+
+
+async def format_yearly_group(group_id, group_member_list, year=None):
+
+    if group_member_list:
+        format_job_update_group_list(group_id, group_member_list)
+
+    result = await calculate_group_yearly(group_id, year)
+
+    return result
 
 
 async def format_download_medal():

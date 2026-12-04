@@ -41,6 +41,7 @@ class IName(BaseModel):
     is_old: Optional[bool] = False
     index: Optional[int] = 1
     cache: Optional[bool] = True
+    year: Optional[int] = None
 
 
 class ItemN(BaseModel):
@@ -56,6 +57,7 @@ class ItemN(BaseModel):
     index: Optional[int] = 1
     cache: Optional[bool] = True
     is_raw_news: Optional[bool] = False
+    year: Optional[int] = None
 
 
 scheduler = AsyncIOScheduler()
@@ -84,6 +86,7 @@ async def app_lifespan(app: FastAPI):
         "data/news",
         "data/changelog",
         "data/tmp/changelog",
+        "data/tmp/yearly",
     ]
 
     # 检查并创建目录
@@ -511,6 +514,23 @@ async def fetch_grouppp_draw(item: IName):
         return StreamingResponse(img_bytes, media_type="image/png")
     else:
         return str(img_bytes)
+
+
+@app.api_route("/qq/yearly", methods=["GET", "POST"])
+async def fetch_yearly(item: IName):
+    img_bytes = await ATRIproxy.format_yearly(item.qq_id, item.osuname, item.year)
+    if type(img_bytes) is BytesIO:
+        return StreamingResponse(img_bytes, media_type="image/jpeg")
+    else:
+        return str(img_bytes)
+
+
+@app.api_route("/qq/yearly/group", methods=["GET", "POST"])
+async def fetch_yearly_group(item: ItemN):
+    result = await ATRIproxy.format_yearly_group(
+        item.group_id, item.group_member_list, item.year
+    )
+    return str(result)
 
 
 @app.api_route("/qq/avgstar", methods=["GET", "POST"])

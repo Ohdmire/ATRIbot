@@ -1,0 +1,691 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    @font-face {
+      font-family: Torus;
+      src: url("{{ font_src }}");
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: Torus, "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans", sans-serif;
+      color: #f8edf7;
+      background: #160714;
+    }
+
+    .page {
+      width: 1000px;
+      padding: 0 0 26px;
+      background:
+        radial-gradient(circle at 85% 30%, rgba(89, 61, 126, 0.35), transparent 40%),
+        linear-gradient(145deg, #160714 0%, #21101f 54%, #2b1530 100%);
+    }
+
+    /* ---------- hero ---------- */
+    .hero {
+      position: relative;
+      height: 250px;
+      overflow: hidden;
+      border-radius: 0 0 16px 16px;
+      background: linear-gradient(135deg, #2b162c 0%, #473a72 100%);
+    }
+
+    .hero-cover {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1000px;
+      height: 250px;
+      object-fit: cover;
+    }
+
+    .hero-mask {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1000px;
+      height: 250px;
+      background:
+        linear-gradient(90deg, rgba(22, 7, 20, 0.96) 0%, rgba(33, 16, 31, 0.86) 50%, rgba(43, 22, 44, 0.62) 100%);
+    }
+
+    .hero-content {
+      position: absolute;
+      left: 40px;
+      top: 48px;
+      right: 40px;
+    }
+
+    .avatar {
+      display: inline-block;
+      width: 140px;
+      height: 140px;
+      border-radius: 24px;
+      border: 3px solid rgba(255, 255, 255, 0.18);
+      object-fit: cover;
+      vertical-align: middle;
+    }
+
+    .avatar-placeholder {
+      display: inline-block;
+      width: 140px;
+      height: 140px;
+      border-radius: 24px;
+      background: rgba(255, 255, 255, 0.10);
+      vertical-align: middle;
+    }
+
+    .hero-text {
+      display: inline-block;
+      margin-left: 30px;
+      vertical-align: middle;
+    }
+
+    .eyebrow {
+      font-size: 18px;
+      letter-spacing: 4px;
+      color: #ff8fc0;
+    }
+
+    .username {
+      margin-top: 4px;
+      font-size: 46px;
+      line-height: 1.08;
+      font-weight: 800;
+    }
+
+    .subtitle {
+      margin-top: 8px;
+      font-size: 20px;
+      color: rgba(255, 247, 255, 0.72);
+    }
+
+    .year-badge {
+      position: absolute;
+      right: 40px;
+      top: 64px;
+      font-size: 96px;
+      line-height: 1;
+      font-weight: 800;
+      color: rgba(255, 255, 255, 0.16);
+    }
+
+    /* ---------- sections ---------- */
+    .content {
+      padding: 0 30px;
+    }
+
+    .section {
+      margin-top: 26px;
+    }
+
+    .section-title {
+      margin: 0 0 12px;
+      padding-left: 14px;
+      border-left: 5px solid #ff5d98;
+      font-size: 24px;
+      line-height: 1.2;
+      font-weight: 600;
+    }
+
+    .section-title .hint {
+      margin-left: 10px;
+      font-size: 15px;
+      font-weight: 400;
+      color: rgba(255, 247, 255, 0.50);
+    }
+
+    .card {
+      padding: 18px 20px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.055);
+    }
+
+    /* ---------- stat grid ---------- */
+    .stats {
+      font-size: 0;
+    }
+
+    .stat {
+      display: inline-block;
+      width: 226px;
+      height: 112px;
+      margin: 0 12px 12px 0;
+      padding: 16px 18px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.055);
+      vertical-align: top;
+    }
+
+    .stat:nth-child(4n) {
+      margin-right: 0;
+    }
+
+    .stat.highlight {
+      background:
+        radial-gradient(circle at 20% 120%, rgba(255, 93, 152, 0.35), transparent 70%),
+        rgba(255, 255, 255, 0.07);
+      border-color: rgba(255, 93, 152, 0.35);
+    }
+
+    .stat-label {
+      font-size: 15px;
+      color: rgba(255, 247, 255, 0.60);
+    }
+
+    .stat-value {
+      margin-top: 8px;
+      font-size: 34px;
+      line-height: 1.1;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .stat-value .unit {
+      margin-left: 4px;
+      font-size: 16px;
+      font-weight: 400;
+      color: rgba(255, 247, 255, 0.60);
+    }
+
+    .stat-sub {
+      margin-top: 4px;
+      font-size: 13px;
+      color: rgba(255, 247, 255, 0.45);
+      white-space: nowrap;
+    }
+
+    /* ---------- month chart ---------- */
+    .chart {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .chart td {
+      padding: 0 8px;
+      text-align: center;
+      vertical-align: bottom;
+    }
+
+    .bar-count {
+      margin-bottom: 6px;
+      font-size: 14px;
+      color: rgba(255, 247, 255, 0.75);
+    }
+
+    .bar {
+      width: 100%;
+      border-radius: 6px 6px 2px 2px;
+      background-color: #7a68c4;
+    }
+
+    .bar.peak {
+      background-color: #ff5d98;
+    }
+
+    .bar-empty {
+      width: 100%;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .bar-label {
+      padding-top: 8px;
+      font-size: 14px;
+      color: rgba(255, 247, 255, 0.55);
+    }
+
+    /* ---------- ranks & mods ---------- */
+    .split {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      table-layout: fixed;
+    }
+
+    .split > tbody > tr > td {
+      vertical-align: top;
+    }
+
+    .split .gap {
+      width: 16px;
+    }
+
+    .rank-row {
+      margin-bottom: 10px;
+      height: 34px;
+    }
+
+    .rank-icon {
+      display: inline-block;
+      width: 56px;
+      height: 28px;
+      object-fit: contain;
+      vertical-align: middle;
+    }
+
+    .rank-track {
+      display: inline-block;
+      width: 250px;
+      height: 12px;
+      margin-left: 12px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.10);
+      vertical-align: middle;
+      overflow: hidden;
+    }
+
+    .rank-fill {
+      height: 12px;
+      border-radius: 6px;
+      background-color: #ff5d98;
+    }
+
+    .rank-count {
+      display: inline-block;
+      width: 70px;
+      margin-left: 10px;
+      font-size: 16px;
+      text-align: right;
+      vertical-align: middle;
+      color: rgba(255, 247, 255, 0.85);
+    }
+
+    .mod-item {
+      display: inline-block;
+      width: 120px;
+      margin: 0 8px 12px 0;
+      padding: 10px 8px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+      text-align: center;
+      vertical-align: top;
+    }
+
+    .mod-icon {
+      display: block;
+      height: 30px;
+      margin: 0 auto;
+    }
+
+    .mod-text {
+      display: inline-block;
+      height: 30px;
+      padding: 4px 12px;
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.14);
+      font-size: 17px;
+      font-weight: 600;
+    }
+
+    .mod-count {
+      margin-top: 6px;
+      font-size: 14px;
+      color: rgba(255, 247, 255, 0.65);
+    }
+
+    .empty {
+      font-size: 16px;
+      color: rgba(255, 247, 255, 0.45);
+    }
+
+    /* ---------- score list ---------- */
+    .score {
+      position: relative;
+      height: 96px;
+      margin-bottom: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.055);
+    }
+
+    .score-cover {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 940px;
+      height: 96px;
+      object-fit: cover;
+      opacity: 0.35;
+    }
+
+    .score-mask {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 940px;
+      height: 96px;
+      background: linear-gradient(90deg, rgba(22, 7, 20, 0.95) 0%, rgba(22, 7, 20, 0.85) 60%, rgba(22, 7, 20, 0.72) 100%);
+    }
+
+    .score-index {
+      position: absolute;
+      left: 18px;
+      top: 26px;
+      width: 40px;
+      font-size: 36px;
+      line-height: 1;
+      font-weight: 800;
+      color: rgba(255, 255, 255, 0.30);
+    }
+
+    .score-grade {
+      position: absolute;
+      left: 64px;
+      top: 30px;
+      width: 64px;
+      height: 34px;
+      object-fit: contain;
+    }
+
+    .score-main {
+      position: absolute;
+      left: 144px;
+      top: 16px;
+      width: 560px;
+    }
+
+    .score-title {
+      font-size: 20px;
+      line-height: 1.25;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .score-version {
+      margin-top: 4px;
+      font-size: 15px;
+      color: rgba(255, 247, 255, 0.65);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .score-meta {
+      margin-top: 6px;
+      font-size: 14px;
+      color: rgba(255, 247, 255, 0.50);
+    }
+
+    .score-mods {
+      position: absolute;
+      right: 150px;
+      top: 33px;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .score-mods img {
+      height: 26px;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+
+    .score-mods .mod-text {
+      height: 26px;
+      padding: 3px 10px;
+      font-size: 14px;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+
+    .score-pp {
+      position: absolute;
+      right: 22px;
+      top: 22px;
+      width: 120px;
+      text-align: right;
+    }
+
+    .score-pp .value {
+      font-size: 32px;
+      line-height: 1.1;
+      font-weight: 800;
+      color: #ff8fc0;
+    }
+
+    .score-pp .unit {
+      font-size: 16px;
+      color: rgba(255, 247, 255, 0.60);
+    }
+
+    .score-pp .acc {
+      font-size: 14px;
+      color: rgba(255, 247, 255, 0.60);
+    }
+
+    .footer {
+      margin-top: 24px;
+      text-align: center;
+      font-size: 14px;
+      color: rgba(255, 247, 255, 0.40);
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="hero">
+      {% if data.hero_cover_src %}
+        <img class="hero-cover" src="{{ data.hero_cover_src }}" alt="">
+      {% endif %}
+      <div class="hero-mask"></div>
+      <div class="year-badge">{{ data.year }}</div>
+      <div class="hero-content">
+        {% if data.avatar_src %}
+          <img class="avatar" src="{{ data.avatar_src }}" alt="">
+        {% else %}
+          <div class="avatar-placeholder"></div>
+        {% endif %}
+        <div class="hero-text">
+          <div class="eyebrow">YEARLY RECAP</div>
+          <div class="username">{{ data.username }}</div>
+          <div class="subtitle">{{ data.year }} 年度 pass 总结
+            {% if data.first_date %} · {{ data.first_date }} ~ {{ data.last_date }}{% endif %}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="content">
+      <section class="section">
+        <div class="stats">
+          <div class="stat highlight">
+            <div class="stat-label">Pass 成绩</div>
+            <div class="stat-value">{{ "{:,}".format(data.count) }}<span class="unit">次</span></div>
+            <div class="stat-sub">共 {{ data.active_day_count }} 天有 pass 记录</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">不同谱面</div>
+            <div class="stat-value">{{ "{:,}".format(data.unique_maps) }}<span class="unit">张</span></div>
+            <div class="stat-sub">平均每张 {{ "%.2f"|format(data.count / (data.unique_maps or 1)) }} 次</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">平均准确率</div>
+            <div class="stat-value">{{ "%.2f"|format(data.avg_acc) }}<span class="unit">%</span></div>
+            <div class="stat-sub">SS {{ data.ss_count }} 次</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">零 Miss</div>
+            <div class="stat-value">{{ "{:,}".format(data.zero_miss) }}<span class="unit">次</span></div>
+            <div class="stat-sub">占比 {{ "%.1f"|format(data.zero_miss / data.count * 100) }}%</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">最高 PP</div>
+            <div class="stat-value">
+              {% if data.top_pp %}{{ "%.0f"|format(data.top_pp[0].pp) }}{% else %}-{% endif %}<span class="unit">pp</span>
+            </div>
+            <div class="stat-sub">年度最佳表现</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">最大连击</div>
+            <div class="stat-value">{{ "{:,}".format(data.max_combo) }}<span class="unit">x</span></div>
+            <div class="stat-sub">单次成绩最高 combo</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">总击打数</div>
+            <div class="stat-value">{{ "{:,}".format(data.total_hits) }}</div>
+            <div class="stat-sub">Miss {{ "{:,}".format(data.total_miss) }} 次</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">最肝的一天</div>
+            {% if data.most_active_day %}
+              <div class="stat-value" style="font-size: 26px; margin-top: 12px;">{{ data.most_active_day['_id'][5:] }}</div>
+              <div class="stat-sub">当天 pass {{ data.most_active_day.count }} 次</div>
+            {% else %}
+              <div class="stat-value">-</div>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">月度 Pass 分布
+          {% if data.busiest_month %}<span class="hint">{{ data.busiest_month }} 月最活跃</span>{% endif %}
+        </h2>
+        <div class="card">
+          <table class="chart">
+            <tr style="height: {{ month_bar_height + 30 }}px;">
+              {% for month in months %}
+                <td>
+                  {% if month.count %}
+                    <div class="bar-count">{{ month.count }}</div>
+                    <div class="bar{% if month.is_peak %} peak{% endif %}" style="height: {{ month.height }}px;"></div>
+                  {% else %}
+                    <div class="bar-empty"></div>
+                  {% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+            <tr>
+              {% for month in months %}
+                <td class="bar-label">{{ month.month }}月</td>
+              {% endfor %}
+            </tr>
+          </table>
+        </div>
+      </section>
+
+      <section class="section">
+        <table class="split">
+          <tr>
+            <td>
+              <h2 class="section-title">评级分布</h2>
+              <div class="card" style="min-height: 250px;">
+                {% for rank in ranks %}
+                  <div class="rank-row">
+                    {% if rank.src %}
+                      <img class="rank-icon" src="{{ rank.src }}" alt="">
+                    {% else %}
+                      <span class="rank-icon">{{ rank.rank }}</span>
+                    {% endif %}
+                    <span class="rank-track"><div class="rank-fill" style="width: {{ [rank.percent, 2]|max }}%;"></div></span>
+                    <span class="rank-count">{{ rank.count }}</span>
+                  </div>
+                {% else %}
+                  <div class="empty">暂无数据</div>
+                {% endfor %}
+              </div>
+            </td>
+            <td class="gap"></td>
+            <td>
+              <h2 class="section-title">常用 Mod</h2>
+              <div class="card" style="min-height: 250px; font-size: 0;">
+                {% for mod in mods %}
+                  <div class="mod-item">
+                    {% if mod.src %}
+                      <img class="mod-icon" src="{{ mod.src }}" alt="">
+                    {% else %}
+                      <span class="mod-text">{{ mod.mod }}</span>
+                    {% endif %}
+                    <div class="mod-count">{{ mod.count }} 次</div>
+                  </div>
+                {% else %}
+                  <div class="empty">全年 NoMod 玩家</div>
+                {% endfor %}
+              </div>
+            </td>
+          </tr>
+        </table>
+      </section>
+
+      {% if top_pp %}
+        <section class="section">
+          <h2 class="section-title">年度最高 PP</h2>
+          {% for score in top_pp %}
+            <div class="score">
+              {% if score.cover_src %}
+                <img class="score-cover" src="{{ score.cover_src }}" alt="">
+              {% endif %}
+              <div class="score-mask"></div>
+              <div class="score-index">{{ loop.index }}</div>
+              {% if score.grade_src %}
+                <img class="score-grade" src="{{ score.grade_src }}" alt="">
+              {% endif %}
+              <div class="score-main">
+                {% if score.info %}
+                  <div class="score-title">{{ score.info.title }}</div>
+                  <div class="score-version">{{ score.info.artist }} · [{{ score.info.version }}]{% if score.info.star %} · {{ "%.2f"|format(score.info.star) }}★{% endif %}</div>
+                {% else %}
+                  <div class="score-title">b{{ score.beatmap_id }}</div>
+                {% endif %}
+                <div class="score-meta">{{ score.date or "" }}{% if score.max_combo %} · {{ score.max_combo }}x{% endif %} · {{ score.miss or 0 }} miss</div>
+              </div>
+              <div class="score-mods">
+                {% for mod in score.mods %}
+                  {% if mod.src %}<img src="{{ mod.src }}" alt="">{% else %}<span class="mod-text">{{ mod.mod }}</span>{% endif %}
+                {% endfor %}
+              </div>
+              <div class="score-pp">
+                <div class="value">{{ "%.0f"|format(score.pp) }}<span class="unit">pp</span></div>
+                <div class="acc">{{ "%.2f"|format(score.accuracy) }}%</div>
+              </div>
+            </div>
+          {% endfor %}
+        </section>
+      {% endif %}
+
+      {% if data.most_played_maps %}
+        <section class="section">
+          <h2 class="section-title">反复 Pass 的谱面</h2>
+          {% for item in data.most_played_maps %}
+            <div class="score">
+              {% if item.cover_src %}
+                <img class="score-cover" src="{{ item.cover_src }}" alt="">
+              {% endif %}
+              <div class="score-mask"></div>
+              <div class="score-index">{{ loop.index }}</div>
+              <div class="score-main" style="left: 70px; width: 640px;">
+                {% if item.info %}
+                  <div class="score-title">{{ item.info.title }}</div>
+                  <div class="score-version">{{ item.info.artist }} · [{{ item.info.version }}]{% if item.info.star %} · {{ "%.2f"|format(item.info.star) }}★{% endif %}</div>
+                {% else %}
+                  <div class="score-title">b{{ item.beatmap_id }}</div>
+                {% endif %}
+                <div class="score-meta">b{{ item.beatmap_id }}{% if item.best_pp %} · 最高 {{ "%.0f"|format(item.best_pp) }}pp{% endif %}</div>
+              </div>
+              <div class="score-pp">
+                <div class="value">{{ item.count }}<span class="unit">次</span></div>
+                <div class="acc">pass</div>
+              </div>
+            </div>
+          {% endfor %}
+        </section>
+      {% endif %}
+
+      <div class="footer">ATRIbot · 数据来自 bot 记录的成绩，仅统计 {{ data.year }} 年 (UTC+8) 的 pass 成绩</div>
+    </div>
+  </main>
+</body>
+</html>
