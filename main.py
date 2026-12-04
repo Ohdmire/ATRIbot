@@ -119,6 +119,7 @@ async def app_lifespan(app: FastAPI):
 app = FastAPI(lifespan=app_lifespan)
 
 changelog_draw_route_semaphore = Semaphore(1)
+yearly_route_semaphore = Semaphore(1)
 
 
 # 中间件记录请求和响应
@@ -533,7 +534,8 @@ async def fetch_grouppp_draw(item: IName):
 
 @app.api_route("/qq/yearly", methods=["GET", "POST"])
 async def fetch_yearly(item: IName):
-    img_bytes = await ATRIproxy.format_yearly(item.qq_id, item.osuname)
+    async with yearly_route_semaphore:
+        img_bytes = await ATRIproxy.format_yearly(item.qq_id, item.osuname)
     if type(img_bytes) is BytesIO:
         return StreamingResponse(img_bytes, media_type="image/jpeg")
     else:
@@ -542,7 +544,8 @@ async def fetch_yearly(item: IName):
 
 @app.api_route("/qq/yearly/refresh", methods=["GET", "POST"])
 async def refresh_yearly(item: IName):
-    img_bytes = await ATRIproxy.refresh_yearly(item.qq_id, item.osuname)
+    async with yearly_route_semaphore:
+        img_bytes = await ATRIproxy.refresh_yearly(item.qq_id, item.osuname)
     if type(img_bytes) is BytesIO:
         return StreamingResponse(img_bytes, media_type="image/jpeg")
     else:
@@ -551,7 +554,8 @@ async def refresh_yearly(item: IName):
 
 @app.api_route("/qq/yearly/group", methods=["GET", "POST"])
 async def fetch_yearly_group(item: ItemN):
-    img_bytes = await ATRIproxy.format_yearly_group(item.group_id)
+    async with yearly_route_semaphore:
+        img_bytes = await ATRIproxy.format_yearly_group(item.group_id)
     if type(img_bytes) is BytesIO:
         return StreamingResponse(img_bytes, media_type="image/jpeg")
     else:
