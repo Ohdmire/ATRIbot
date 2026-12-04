@@ -383,7 +383,7 @@
     .player-info {
       position: absolute;
       left: 120px;
-      top: 12px;
+      top: 22px;
       width: 240px;
     }
 
@@ -394,12 +394,6 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-
-    .player-ss {
-      margin-top: 3px;
-      font-size: 13px;
-      color: rgba(255, 247, 255, 0.50);
     }
 
     .player-bar-track {
@@ -796,7 +790,6 @@
               {% endif %}
               <div class="player-info">
                 <div class="player-name">{{ player.username }}</div>
-                <div class="player-ss">SS {{ player.ss_count }} 次</div>
               </div>
               <div class="player-bar-track">
                 <div class="player-bar-fill" style="width: {{ player.percent }}%;"></div>

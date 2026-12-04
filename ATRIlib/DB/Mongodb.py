@@ -59,6 +59,30 @@ db_beatmaptype = Mongodb('beatmaptype')
 db_unrankscore = Mongodb('unrankscore')
 db_user_daily = Mongodb('user_daily')
 db_yearly_stats = Mongodb('yearly_stats')
+db_banned_user = Mongodb('banned_user')
+
+
+def add_banned_user(user_id, username=None, reason="api_404", source="bind_job"):
+    """把被封禁的玩家从 bind 搬到 banned_user（其它数据一律不动）。"""
+    qq_ids = [
+        item["id"]
+        for item in db_bind.collection.find({"user_id": user_id}, {"id": 1})
+    ]
+    update = {
+        "$set": {
+            "user_id": user_id,
+            "username": username,
+            "reason": reason,
+            "source": source,
+            "banned_at": datetime.now(BEIJING_TZ).isoformat(),
+        }
+    }
+    if qq_ids:
+        update["$addToSet"] = {"qq_ids": {"$each": qq_ids}}
+    db_banned_user.update({"_id": user_id}, update)
+    if qq_ids:
+        db_bind.collection.delete_many({"user_id": user_id})
+    return qq_ids
 
 # 写入unrankscore
 def update_db_unrankscore(scoredata):

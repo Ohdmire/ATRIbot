@@ -8,6 +8,7 @@ from .Mongodb import db_bind, db_group, db_score, db_user, db_yearly_stats
 YEAR_TIMEZONE = "+08:00"
 # 年度榜单统一长度（个人最高PP/反复Pass、群最高PP/最勤奋玩家）
 TOP_LIMIT = 10
+
 BEIJING_TZ = timezone(timedelta(hours=8))
 
 
@@ -123,15 +124,35 @@ def _rank_facet():
 
 
 def _top_pp_facet(limit):
-    # $topN 只在内存里维护 N 条候选，避免对全部成绩做一次完整 $sort
+    # 管道内先按 (谱面, mods 组合) 去重取最高 pp，再取前 N，避免候选池
     return [
         {"$match": {"y_pp": {"$gt": 0}, "beatmap_id": {"$ne": None}}},
         {
+            "$addFields": {
+                "y_combo_mods": {
+                    "$sortArray": {
+                        "input": {
+                            "$filter": {
+                                "input": {"$ifNull": ["$y_mods", []]},
+                                "as": "m",
+                                "cond": {
+                                    "$and": [
+                                        {"$ne": ["$$m", None]},
+                                        {"$ne": ["$$m", "CL"]},
+                                    ]
+                                },
+                            }
+                        },
+                        "sortBy": 1,
+                    }
+                }
+            }
+        },
+        {
             "$group": {
-                "_id": None,
-                "docs": {
-                    "$topN": {
-                        "n": limit,
+                "_id": {"beatmap_id": "$beatmap_id", "mods": "$y_combo_mods"},
+                "doc": {
+                    "$top": {
                         "sortBy": {"y_pp": -1},
                         "output": {
                             "user_id": "$user_id",
@@ -148,8 +169,9 @@ def _top_pp_facet(limit):
                 },
             }
         },
-        {"$unwind": "$docs"},
-        {"$replaceRoot": {"newRoot": "$docs"}},
+        {"$sort": {"doc.pp": -1}},
+        {"$limit": limit},
+        {"$replaceRoot": {"newRoot": "$doc"}},
     ]
 
 
@@ -411,7 +433,7 @@ def _merge_user_stats(docs):
             if beatmap_id is not None
         ),
         key=lambda x: (-x["player_count"], -x["count"], x["_id"]),
-    )[:5]
+    )[:TOP_LIMIT]
 
     return {
         "summary": [

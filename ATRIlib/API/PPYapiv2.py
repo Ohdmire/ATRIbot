@@ -21,6 +21,14 @@ headers = {'Authorization': f'Bearer {token}','x-api-version':'20240529'}
 # 定义一个全局信号量
 semaphore = asyncio.Semaphore(1000)
 
+
+class UserNotFound(Exception):
+    """osu API 返回 404：用户不存在或已被封禁/限制。"""
+
+    def __init__(self, key):
+        self.key = key
+        super().__init__(f"user not found: {key}")
+
 def rate_limited(retries=3, delay=1, backoff=1):
     """
     Retry decorator with exponential backoff and rate limiting for async functions.
@@ -40,6 +48,8 @@ def rate_limited(retries=3, delay=1, backoff=1):
                 while attempt < retries:
                     try:
                         return await func(*args, **kwargs)
+                    except UserNotFound:
+                        raise
                     except Exception as e:
                         if attempt == retries - 1:
                             logger.error(f"Final attempt failed for {func.__name__} with args:<{args}>\n kwargs:<{kwargs}>\n")
@@ -83,6 +93,8 @@ async def get_user_info_fromid(osuid):
 
     async with aiohttp.ClientSession() as session:
         async with session.get(url, headers=headers) as response:
+            if response.status == 404:
+                raise UserNotFound(osuid)
             data = await response.json()
             return data
 
@@ -92,6 +104,8 @@ async def get_user_best_all_info(user_id):
 
     async with aiohttp.ClientSession() as session:
         async with session.get(url, headers=headers) as response:
+            if response.status == 404:
+                raise UserNotFound(user_id)
             data = await response.json()
             return data
 
