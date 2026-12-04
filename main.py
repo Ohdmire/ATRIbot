@@ -108,9 +108,9 @@ async def app_lifespan(app: FastAPI):
         precompute_yearly_stats,
         trigger="cron",
         hour=5,
-        minute=0,
+        minute=30,
         kwargs={"workers": 2},
-    )  # 每天预计算绑定用户的年度统计
+    )  # 每天预计算绑定用户的年度统计（错开05:00子模块推成绩）
     scheduler.start()
     yield
     logging.info("亚托莉，关闭!")
