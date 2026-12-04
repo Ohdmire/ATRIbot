@@ -287,7 +287,7 @@ async def calculate_group_yearly(group_id):
     beatmap_ids += [s.get("beatmap_id") for s in raw["top_pp"] if s.get("beatmap_id")]
     infos = await _fetch_beatmap_infos(beatmap_ids)
 
-    related_user_ids = {p["_id"] for p in top_players_raw[:5]}
+    related_user_ids = {p["_id"] for p in top_players_raw[:10]}
     related_user_ids |= {s["user_id"] for s in raw["top_pp"]}
     users_info = get_users_info(related_user_ids)
 
@@ -301,7 +301,7 @@ async def calculate_group_yearly(group_id):
             users_info.get(p["_id"])
             or {"id": p["_id"], "username": str(p["_id"]), "avatar_url": None}
         )
-        for p in top_players_raw[:5]
+        for p in top_players_raw[:10]
     }
     covers = (
         dict(zip(cover_tasks.keys(), await asyncio.gather(*cover_tasks.values())))
@@ -330,7 +330,7 @@ async def calculate_group_yearly(group_id):
         )
 
     top_players = []
-    for player in top_players_raw[:5]:
+    for player in top_players_raw[:10]:
         uid = player["_id"]
         uinfo = users_info.get(uid) or {
             "id": uid,
