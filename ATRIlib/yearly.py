@@ -237,6 +237,8 @@ async def calculate_user_yearly(userstruct, year=None):
         "count": summary["count"],
         "unique_maps": unique_maps,
         "avg_acc": (summary.get("avg_acc") or 0) * 100,
+        "min_acc": (summary.get("min_acc") or 0) * 100,
+        "max_acc": (summary.get("max_acc") or 0) * 100,
         "max_combo": summary.get("max_combo") or 0,
         "total_hits": summary.get("total_hits") or 0,
         "total_miss": summary.get("total_miss") or 0,

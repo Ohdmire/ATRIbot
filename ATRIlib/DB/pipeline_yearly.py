@@ -161,6 +161,8 @@ def get_user_yearly_pass_stats(user_id, year):
                             "_id": None,
                             "count": {"$sum": 1},
                             "avg_acc": {"$avg": "$accuracy"},
+                            "min_acc": {"$min": "$accuracy"},
+                            "max_acc": {"$max": "$accuracy"},
                             "max_combo": {"$max": "$max_combo"},
                             "total_hits": {"$sum": "$y_hits"},
                             "total_miss": {"$sum": "$y_miss"},
@@ -207,7 +209,7 @@ def get_user_yearly_pass_stats(user_id, year):
                         }
                     },
                     {"$sort": {"count": -1, "best_pp": -1}},
-                    {"$limit": 3},
+                    {"$limit": 5},
                 ],
                 "mods": [
                     {"$unwind": "$y_mods"},

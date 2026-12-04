@@ -513,6 +513,7 @@
           <div class="stat">
             <div class="stat-label">平均准确率</div>
             <div class="stat-value">{{ "%.2f"|format(data.avg_acc) }}<span class="unit">%</span></div>
+            <div class="stat-sub">区间 {{ "%.2f"|format(data.min_acc) }}% ~ {{ "%.2f"|format(data.max_acc) }}%</div>
           </div>
           <div class="stat">
             <div class="stat-label">零 Miss</div>

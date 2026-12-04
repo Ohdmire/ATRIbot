@@ -39,11 +39,11 @@ def format_tth(hits):
     if hits >= 10000:
         val = hits / 10000
         text = f"{val:,.2f}".rstrip("0").rstrip(".")
-        return {"value": text, "unit": "wtth"}
+        return {"value": f"{text}W", "unit": "tth"}
     if hits >= 1000:
         val = hits / 1000
         text = f"{val:.2f}".rstrip("0").rstrip(".")
-        return {"value": text, "unit": "ktth"}
+        return {"value": f"{text}K", "unit": "tth"}
     return {"value": f"{hits}", "unit": "tth"}
 
 
