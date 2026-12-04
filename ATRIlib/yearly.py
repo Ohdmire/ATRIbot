@@ -17,6 +17,8 @@ from ATRIlib.TOOLS.Download import download_avatar_async, download_cover
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 RANK_ORDER = ["XH", "X", "SH", "S", "A", "B", "C", "D"]
+# 群年度榜单长度（最勤奋玩家 / 最高PP）
+GROUP_TOP_N = 10
 
 
 # 谱面信息缓存，避免重复请求官网
@@ -287,7 +289,7 @@ async def calculate_group_yearly(group_id):
     beatmap_ids += [s.get("beatmap_id") for s in raw["top_pp"] if s.get("beatmap_id")]
     infos = await _fetch_beatmap_infos(beatmap_ids)
 
-    related_user_ids = {p["_id"] for p in top_players_raw[:10]}
+    related_user_ids = {p["_id"] for p in top_players_raw[:GROUP_TOP_N]}
     related_user_ids |= {s["user_id"] for s in raw["top_pp"]}
     users_info = get_users_info(related_user_ids)
 
@@ -301,7 +303,7 @@ async def calculate_group_yearly(group_id):
             users_info.get(p["_id"])
             or {"id": p["_id"], "username": str(p["_id"]), "avatar_url": None}
         )
-        for p in top_players_raw[:10]
+        for p in top_players_raw[:GROUP_TOP_N]
     }
     covers = (
         dict(zip(cover_tasks.keys(), await asyncio.gather(*cover_tasks.values())))
@@ -330,7 +332,7 @@ async def calculate_group_yearly(group_id):
         )
 
     top_players = []
-    for player in top_players_raw[:10]:
+    for player in top_players_raw[:GROUP_TOP_N]:
         uid = player["_id"]
         uinfo = users_info.get(uid) or {
             "id": uid,

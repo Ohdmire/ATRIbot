@@ -6,6 +6,8 @@ from .Mongodb import db_bind, db_group, db_score, db_user, db_yearly_stats
 
 # 年度统计按北京时间(UTC+8)划分自然年
 YEAR_TIMEZONE = "+08:00"
+# 年度榜单统一长度（个人最高PP/反复Pass、群最高PP/最勤奋玩家）
+TOP_LIMIT = 10
 BEIJING_TZ = timezone(timedelta(hours=8))
 
 
@@ -199,7 +201,7 @@ def _user_facet():
             },
             {"$sort": {"count": -1, "_id": 1}},
         ],
-        "top_pp": _top_pp_facet(10),
+        "top_pp": _top_pp_facet(TOP_LIMIT),
         "most_played_maps": [
             {
                 "$group": {
@@ -209,7 +211,7 @@ def _user_facet():
                 }
             },
             {"$sort": {"count": -1, "best_pp": -1}},
-            {"$limit": 10},
+            {"$limit": TOP_LIMIT},
         ],
         "mods": [
             {"$unwind": "$y_mods"},
@@ -271,7 +273,6 @@ def get_user_yearly_pass_stats(user_id):
     )
     if doc:
         doc["mods"] = (doc.get("mods") or [])[:8]
-        doc["top_pp"] = (doc.get("top_pp") or [])[:10]
         return doc
     return refresh_user_yearly_stats(user_id)
 
@@ -395,17 +396,12 @@ def _merge_user_stats(docs):
                 }
             )
 
-    # 群榜每个玩家只保留自己最高的一次，避免一个人刷满整个榜单
+    # 群榜每个玩家只保留最高的一次，避免一个人刷满整个榜单
     top_pp.sort(key=lambda x: x.get("pp") or 0, reverse=True)
-    seen_players, best_per_player = set(), []
+    best_pp = {}
     for score in top_pp:
-        user_id = score.get("user_id")
-        if user_id in seen_players:
-            continue
-        seen_players.add(user_id)
-        best_per_player.append(score)
-        if len(best_per_player) >= 10:
-            break
+        best_pp.setdefault(score.get("user_id"), score)
+    top_pp = list(best_pp.values())[:TOP_LIMIT]
 
     top_players.sort(key=lambda x: (-x["count"], x["_id"]))
     hot_maps = sorted(
@@ -435,7 +431,7 @@ def _merge_user_stats(docs):
         "months": [{"_id": k, "count": months[k]} for k in sorted(months)],
         "hot_maps": hot_maps,
         "top_players": top_players,
-        "top_pp": best_per_player,
+        "top_pp": top_pp,
         "mods": [
             {"_id": k, "count": v}
             for k, v in sorted(mods.items(), key=lambda kv: -kv[1])[:8]
