@@ -8,6 +8,7 @@ from .Mongodb import db_bind, db_group, db_score, db_user, db_yearly_stats
 YEAR_TIMEZONE = "+08:00"
 # 年度榜单统一长度（个人最高PP/反复Pass、群最高PP/最勤奋玩家）
 TOP_LIMIT = 10
+VALID_RANKS = ["XH", "X", "SH", "S", "A", "B", "C", "D"]
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 
@@ -70,16 +71,28 @@ def _base_stages(user_ids, year):
                         "onNull": None,
                     }
                 },
-                # 兼容新版 [{acronym: HD}] 与旧版 ["HD"] 两种mods格式
+                # 兼容新版 [{acronym: HD}] 与旧版 ["HD"] 两种mods格式，并提前剔除无意义的 CL 与 None
                 "y_mods": {
-                    "$map": {
-                        "input": {"$ifNull": ["$mods", []]},
+                    "$filter": {
+                        "input": {
+                            "$map": {
+                                "input": {"$ifNull": ["$mods", []]},
+                                "as": "m",
+                                "in": {
+                                    "$cond": [
+                                        {"$eq": [{"$type": "$$m"}, "object"]},
+                                        "$$m.acronym",
+                                        "$$m",
+                                    ]
+                                },
+                            }
+                        },
                         "as": "m",
-                        "in": {
-                            "$cond": [
-                                {"$eq": [{"$type": "$$m"}, "object"]},
-                                "$$m.acronym",
-                                "$$m",
+                        "cond": {
+                            "$and": [
+                                {"$ne": ["$$m", None]},
+                                {"$ne": ["$$m", ""]},
+                                {"$ne": ["$$m", "CL"]},
                             ]
                         },
                     }
@@ -118,33 +131,20 @@ def _month_facet():
 
 def _rank_facet():
     return [
+        {"$match": {"rank": {"$in": VALID_RANKS}}},
         {"$group": {"_id": "$rank", "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
     ]
 
 
 def _top_pp_facet(limit):
-    # 管道内先按 (谱面, mods 组合) 去重取最高 pp，再取前 N，避免候选池
+    # 管道内先按 (谱面, 排序后的 mods 组合) 去重取最高 pp，再取前 N
     return [
         {"$match": {"y_pp": {"$gt": 0}, "beatmap_id": {"$ne": None}}},
         {
             "$addFields": {
                 "y_combo_mods": {
-                    "$sortArray": {
-                        "input": {
-                            "$filter": {
-                                "input": {"$ifNull": ["$y_mods", []]},
-                                "as": "m",
-                                "cond": {
-                                    "$and": [
-                                        {"$ne": ["$$m", None]},
-                                        {"$ne": ["$$m", "CL"]},
-                                    ]
-                                },
-                            }
-                        },
-                        "sortBy": 1,
-                    }
+                    "$sortArray": {"input": "$y_mods", "sortBy": 1}
                 }
             }
         },
@@ -222,9 +222,17 @@ def _user_facet():
                 }
             },
             {"$sort": {"count": -1, "_id": 1}},
+            {
+                "$group": {
+                    "_id": None,
+                    "day_count": {"$sum": 1},
+                    "most_active_day": {"$first": "$$ROOT"},
+                }
+            },
         ],
         "top_pp": _top_pp_facet(TOP_LIMIT),
         "most_played_maps": [
+            {"$match": {"beatmap_id": {"$ne": None}}},
             {
                 "$group": {
                     "_id": "$beatmap_id",
@@ -237,13 +245,14 @@ def _user_facet():
         ],
         "mods": [
             {"$unwind": "$y_mods"},
-            # CL 是lazer转换stable成绩自带的mod，没有统计意义
-            {"$match": {"y_mods": {"$nin": ["CL", None]}}},
             {"$group": {"_id": "$y_mods", "count": {"$sum": 1}}},
             {"$sort": {"count": -1}},
         ],
         # 群年度要按谱面跨用户合并，这里存全量 (谱面, 次数)
-        "map_counts": [{"$group": {"_id": "$beatmap_id", "count": {"$sum": 1}}}],
+        "map_counts": [
+            {"$match": {"beatmap_id": {"$ne": None}}},
+            {"$group": {"_id": "$beatmap_id", "count": {"$sum": 1}}},
+        ],
     }
 
 
@@ -255,9 +264,10 @@ def _compute_user_yearly_pass_stats(user_id, year):
 
 def _save_user_stats(user_id, year, raw):
     maps = [
-        [item.get("_id"), item.get("count", 0)]
+        [item["_id"], item.get("count", 0)]
         for item in raw.get("map_counts") or []
     ]
+    active_info = (raw.get("active_days") or [{}])[0]
     doc = {
         "_id": _stats_id(user_id, year),
         "user_id": user_id,
@@ -267,7 +277,8 @@ def _save_user_stats(user_id, year, raw):
         "unique_maps": [{"count": len(maps)}],
         "ranks": raw.get("ranks") or [],
         "months": raw.get("months") or [],
-        "active_days": raw.get("active_days") or [],
+        "active_day_count": active_info.get("day_count", 0),
+        "most_active_day": active_info.get("most_active_day"),
         "top_pp": raw.get("top_pp") or [],
         "most_played_maps": raw.get("most_played_maps") or [],
         "mods": raw.get("mods") or [],
@@ -289,14 +300,17 @@ def refresh_user_yearly_stats(user_id):
 def get_user_yearly_pass_stats(user_id):
     """个人年度统计：优先读预计算表，没有就现算并写回。"""
     year = _current_year()
-    # maps 只有群年度合并才用得到，个人查询不传，省流量
+    # maps 只有群年度合并才用得到，mods 用 $slice 在数据库侧截断前 8 条
     doc = db_yearly_stats.collection.find_one(
-        {"_id": _stats_id(user_id, year)}, {"maps": 0}
+        {"_id": _stats_id(user_id, year)},
+        {"maps": 0, "mods": {"$slice": 8}},
     )
     if doc:
-        doc["mods"] = (doc.get("mods") or [])[:8]
         return doc
-    return refresh_user_yearly_stats(user_id)
+    doc = refresh_user_yearly_stats(user_id)
+    if doc:
+        doc = {**doc, "mods": (doc.get("mods") or [])[:8]}
+    return doc
 
 
 def precompute_yearly_stats(user_ids=None, workers=4):
@@ -355,7 +369,7 @@ def get_group_user_ids(group_id):
 
 def _load_stats(user_ids, year):
     ids = [_stats_id(uid, year) for uid in user_ids]
-    # 只取合并需要的字段，active_days / unique_maps 这些不传
+    # 只取合并需要的字段；群最高PP每人只需最高1条，用 $slice: 1 减少传输
     projection = {
         "_id": 1,
         "user_id": 1,
@@ -363,7 +377,7 @@ def _load_stats(user_ids, year):
         "months": 1,
         "ranks": 1,
         "mods": 1,
-        "top_pp": 1,
+        "top_pp": {"$slice": 1},
         "maps": 1,
     }
     return {
@@ -401,6 +415,8 @@ def _merge_user_stats(docs):
 
         # 用户之间不重叠，按谱面累加即可得到全群精确的 pass 数和人数
         for beatmap_id, plays in doc.get("maps") or []:
+            if beatmap_id is None:
+                continue
             cur = hot.get(beatmap_id)
             if cur is None:
                 hot[beatmap_id] = [plays, 1]
@@ -408,7 +424,10 @@ def _merge_user_stats(docs):
                 cur[0] += plays
                 cur[1] += 1
 
-        top_pp.extend(doc.get("top_pp") or [])
+        # 每个用户 top_pp 已按 pp 降序，取第 1 条即可保证群榜每人只上榜一次
+        user_top = doc.get("top_pp") or []
+        if user_top:
+            top_pp.append(user_top[0])
         if user_count:
             top_players.append(
                 {
@@ -418,19 +437,14 @@ def _merge_user_stats(docs):
                 }
             )
 
-    # 群榜每个玩家只保留最高的一次，避免一个人刷满整个榜单
     top_pp.sort(key=lambda x: x.get("pp") or 0, reverse=True)
-    best_pp = {}
-    for score in top_pp:
-        best_pp.setdefault(score.get("user_id"), score)
-    top_pp = list(best_pp.values())[:TOP_LIMIT]
+    top_pp = top_pp[:TOP_LIMIT]
 
     top_players.sort(key=lambda x: (-x["count"], x["_id"]))
     hot_maps = sorted(
         (
             {"_id": beatmap_id, "count": plays, "player_count": players}
             for beatmap_id, (plays, players) in hot.items()
-            if beatmap_id is not None
         ),
         key=lambda x: (-x["player_count"], -x["count"], x["_id"]),
     )[:TOP_LIMIT]

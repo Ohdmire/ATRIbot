@@ -160,8 +160,14 @@ async def calculate_user_yearly(userstruct):
         raise ValueError(f"没有找到{userstruct['username']}在{year}年的pass成绩哦")
 
     unique_maps = _first(raw["unique_maps"], {}).get("count", 0)
-    active_days = raw["active_days"]
-    most_active_day = _first(active_days)
+    if "active_day_count" in raw:
+        active_day_count = raw["active_day_count"]
+        most_active_day = raw.get("most_active_day")
+    else:
+        # 兼容尚未重算的旧版预计算文档
+        active_days = raw.get("active_days") or []
+        active_day_count = len(active_days)
+        most_active_day = _first(active_days)
 
     beatmap_ids = [s.get("beatmap_id") for s in raw["top_pp"] if s.get("beatmap_id")]
     beatmap_ids += [m["_id"] for m in raw["most_played_maps"] if m.get("_id")]
@@ -231,7 +237,7 @@ async def calculate_user_yearly(userstruct):
         "total_miss": summary.get("total_miss") or 0,
         "zero_miss": summary.get("zero_miss") or 0,
         "ss_count": summary.get("ss_count") or 0,
-        "active_day_count": len(active_days),
+        "active_day_count": active_day_count,
         "most_active_day": most_active_day,
         "first_date": _iso_to_date(summary.get("first_at")),
         "last_date": _iso_to_date(summary.get("last_at")),
