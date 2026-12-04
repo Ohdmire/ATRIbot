@@ -174,17 +174,21 @@
 
     .fc-badge {
       position: absolute;
-      right: 92px;
+      right: 77px;
       top: 214px;
-      width: 110px;
+      width: 140px;
       height: 30px;
       line-height: 30px;
       text-align: center;
       border-radius: 15px;
       background: #ff5d98;
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 800;
-      letter-spacing: 1.5px;
+      letter-spacing: 1px;
+    }
+
+    .fc-badge.failed {
+      background: #e5394f;
     }
 
     /* ---------- player strip ---------- */
@@ -689,7 +693,9 @@
       {% else %}
         <div class="grade-text">{{ score.rank }}</div>
       {% endif %}
-      {% if score.is_fc %}
+      {% if score.is_failed %}
+        <div class="fc-badge failed">FAILED · {{ "%.1f"|format(score.completion_percent) }}%</div>
+      {% elif score.is_fc %}
         <div class="fc-badge">FULL COMBO</div>
       {% endif %}
     </section>

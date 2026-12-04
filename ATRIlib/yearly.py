@@ -1,4 +1,5 @@
 import asyncio
+from io import BytesIO
 import logging
 from datetime import datetime, timedelta, timezone
 
@@ -8,9 +9,9 @@ from ATRIlib.DB.pipeline_yearly import (
     get_group_user_ids,
     get_group_yearly_pass_stats,
     get_user_yearly_pass_stats,
-    get_usernames,
+    get_users_info,
 )
-from ATRIlib.DRAW.draw_yearly_html import draw_yearly_html
+from ATRIlib.DRAW.draw_yearly_html import draw_yearly_group_html, draw_yearly_html
 from ATRIlib.TOOLS.Download import download_avatar_async, download_cover
 
 BEIJING_TZ = timezone(timedelta(hours=8))
@@ -18,6 +19,41 @@ RANK_ORDER = ["XH", "X", "SH", "S", "A", "B", "C", "D"]
 
 # 谱面信息缓存，避免重复请求官网
 _beatmap_info_cache = {}
+# 群年度总结单日防并发重复查询锁
+_group_yearly_locks = {}
+
+
+def _get_group_lock(group_id, year):
+    key = (group_id, year)
+    lock = _group_yearly_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _group_yearly_locks[key] = lock
+    return lock
+
+
+def get_group_yearly_cache_path(group_id, year=None):
+    year = _check_year(year)
+    today = datetime.now(BEIJING_TZ).strftime("%Y%m%d")
+    return path_config.yearly_result_path / f"group_{group_id}_{year}_{today}.jpg"
+
+
+def _read_cached_image(cache_path):
+    img_bytes = BytesIO(cache_path.read_bytes())
+    img_bytes.seek(0)
+    return img_bytes
+
+
+def _cleanup_old_group_caches(group_id, year, keep_path):
+    pattern = f"group_{group_id}_{year}_*.jpg"
+    if not path_config.yearly_result_path.exists():
+        return
+    for old_file in path_config.yearly_result_path.glob(pattern):
+        if old_file.resolve() != keep_path.resolve():
+            try:
+                old_file.unlink()
+            except OSError as e:
+                logging.warning(f"清理旧的群年度缓存失败 {old_file}: {e}")
 
 
 def get_current_year():
@@ -211,89 +247,122 @@ async def calculate_user_yearly(userstruct, year=None):
     return draw_yearly_html(data, output_path)
 
 
-async def calculate_group_yearly(group_id, year=None):
+async def calculate_group_yearly(group_id, year=None, cache=True, before_query=None):
 
     year = _check_year(year)
+    cache_path = get_group_yearly_cache_path(group_id, year)
 
-    user_ids = get_group_user_ids(group_id)
-    if not user_ids:
-        raise ValueError("本群还没有绑定的玩家哦")
+    if cache and cache_path.exists():
+        logging.info(f"命中本群年度总结当日缓存: {cache_path}")
+        return _read_cached_image(cache_path)
 
-    raw = get_group_yearly_pass_stats(user_ids, year)
-    summary = _first(raw["summary"]) if raw else None
+    async with _get_group_lock(group_id, year):
+        if cache and cache_path.exists():
+            logging.info(f"命中本群年度总结当日缓存: {cache_path}")
+            return _read_cached_image(cache_path)
 
-    if not summary or summary["count"] == 0:
-        return f"本群在{year}年还没有pass成绩哦"
+        if before_query is not None:
+            before_query()
 
-    unique_maps = _first(raw["unique_maps"], {}).get("count", 0)
-    top_players = raw["top_players"]
+        user_ids = get_group_user_ids(group_id)
+        if not user_ids:
+            raise ValueError("本群还没有绑定的玩家哦")
 
-    beatmap_ids = [m["_id"] for m in raw["hot_maps"]]
-    beatmap_ids += [s["beatmap_id"] for s in raw["top_pp"]]
-    infos = await _fetch_beatmap_infos(beatmap_ids)
+        raw = get_group_yearly_pass_stats(user_ids, year)
+        summary = _first(raw["summary"]) if raw else None
 
-    name_user_ids = {p["_id"] for p in top_players[:5]}
-    name_user_ids |= {s["user_id"] for s in raw["top_pp"]}
-    names = get_usernames(name_user_ids)
+        if not summary or summary["count"] == 0:
+            raise ValueError(f"本群在{year}年还没有pass成绩哦")
 
-    months = _month_list(raw["months"])
-    max_month_count = max(months)
-    busiest_month = months.index(max_month_count) + 1
+        unique_maps = _first(raw["unique_maps"], {}).get("count", 0)
+        top_players_raw = raw["top_players"]
 
-    lines = [f"本群{year}年度pass总结"]
-    lines.append(f"共有{len(top_players)}/{len(user_ids)}位绑定玩家留下了pass成绩")
-    lines.append(f"pass成绩总数: {summary['count']}")
-    lines.append(f"pass过的不同谱面: {unique_maps}张")
-    lines.append(
-        f"SS数: {summary.get('ss_count') or 0}  零miss: {summary.get('zero_miss') or 0}"
-    )
-    lines.append(f"平均准确率: {(summary.get('avg_acc') or 0) * 100:.2f}%")
-    lines.append(f"总击打数: {summary.get('total_hits') or 0:,}")
-    lines.append(f"最活跃的月份: {busiest_month}月 ({max_month_count}次pass)")
+        beatmap_ids = [m["_id"] for m in raw["hot_maps"]]
+        beatmap_ids += [s["beatmap_id"] for s in raw["top_pp"]]
+        infos = await _fetch_beatmap_infos(beatmap_ids)
 
-    hot_maps = raw["hot_maps"]
-    if hot_maps:
-        hottest = hot_maps[0]
-        lines.append("")
-        lines.append(
-            f"群内pass最热门的图是: {format_beatmap_name(infos.get(hottest['_id']), hottest['_id'])}"
-        )
-        lines.append(
-            f"(b{hottest['_id']}) 共{hottest['player_count']}人pass了{hottest['count']}次"
-        )
-        if len(hot_maps) > 1:
-            lines.append("其他热门谱面:")
-            for i, item in enumerate(hot_maps[1:], start=2):
-                lines.append(
-                    f"{i}. {format_beatmap_name(infos.get(item['_id']), item['_id'])}"
-                    f" ({item['player_count']}人/{item['count']}次)"
-                )
+        related_user_ids = {p["_id"] for p in top_players_raw[:5]}
+        related_user_ids |= {s["user_id"] for s in raw["top_pp"]}
+        users_info = get_users_info(related_user_ids)
 
-    if top_players:
-        lines.append("")
-        lines.append("年度最勤奋玩家:")
-        for i, player in enumerate(top_players[:5], start=1):
-            username = names.get(player["_id"], player["_id"])
-            lines.append(f"{i}. {username} --> {player['count']}次pass")
-
-    if raw["top_pp"]:
-        lines.append("")
-        lines.append("本群年度最高pp成绩:")
-        for i, score in enumerate(raw["top_pp"], start=1):
-            username = names.get(score["user_id"], score["user_id"])
-            mods = [m for m in score.get("mods") or [] if m and m != "CL"]
-            mods_text = f" +{''.join(mods)}" if mods else ""
-            lines.append(
-                f"{i}. {username} {score['pp']:.0f}pp --> "
-                f"{format_beatmap_name(infos.get(score['beatmap_id']), score['beatmap_id'])}{mods_text}"
+        hot_maps = []
+        for item in raw["hot_maps"]:
+            info = infos.get(item["_id"])
+            hot_maps.append(
+                {
+                    "beatmap_id": item["_id"],
+                    "count": item["count"],
+                    "player_count": item["player_count"],
+                    "info": info,
+                    "name": format_beatmap_name(info, item["_id"]),
+                    "cover_src": await _ensure_cover(info),
+                }
             )
 
-    if raw["mods"]:
-        mods_text = " ".join(f"{m['_id']}({m['count']})" for m in raw["mods"])
-        lines.append("")
-        lines.append(f"最受欢迎的mod: {mods_text}")
+        top_players = []
+        for player in top_players_raw[:5]:
+            uinfo = users_info.get(player["_id"]) or {
+                "id": player["_id"],
+                "username": str(player["_id"]),
+                "avatar_url": None,
+            }
+            top_players.append(
+                {
+                    "user_id": player["_id"],
+                    "username": uinfo["username"],
+                    "avatar_src": await _ensure_avatar(uinfo),
+                    "count": player["count"],
+                    "ss_count": player.get("ss_count") or 0,
+                }
+            )
 
-    lines.append("")
-    lines.append("(仅统计bot记录的本群绑定玩家成绩)")
+        top_pp = []
+        for score in raw["top_pp"]:
+            info = infos.get(score["beatmap_id"])
+            uinfo = users_info.get(score["user_id"])
+            top_pp.append(
+                {
+                    **score,
+                    "username": uinfo["username"] if uinfo else str(score["user_id"]),
+                    "accuracy": (score.get("accuracy") or 0) * 100,
+                    "mods": [m for m in score.get("mods") or [] if m and m != "CL"],
+                    "info": info,
+                    "name": format_beatmap_name(info, score["beatmap_id"]),
+                    "cover_src": await _ensure_cover(info),
+                    "date": _iso_to_date(score.get("ended_at")),
+                }
+            )
 
-    return "\n".join(lines)
+        months = _month_list(raw["months"])
+        max_month_count = max(months) if months else 0
+        busiest_month = months.index(max_month_count) + 1 if max_month_count else None
+
+        hero_cover_src = next(
+            (m["cover_src"] for m in hot_maps if m["cover_src"]), None
+        ) or next((s["cover_src"] for s in top_pp if s["cover_src"]), None)
+
+        data = {
+            "year": year,
+            "group_id": group_id,
+            "hero_cover_src": hero_cover_src,
+            "bound_player_count": len(user_ids),
+            "active_player_count": len(top_players_raw),
+            "count": summary["count"],
+            "unique_maps": unique_maps,
+            "avg_acc": (summary.get("avg_acc") or 0) * 100,
+            "total_hits": summary.get("total_hits") or 0,
+            "zero_miss": summary.get("zero_miss") or 0,
+            "ss_count": summary.get("ss_count") or 0,
+            "months": months,
+            "max_month_count": max_month_count,
+            "busiest_month": busiest_month,
+            "ranks": _rank_list(raw["ranks"]),
+            "mods": [{"mod": m["_id"], "count": m["count"]} for m in raw["mods"]],
+            "hot_maps": hot_maps,
+            "top_players": top_players,
+            "top_pp": top_pp,
+        }
+
+        img_bytes = draw_yearly_group_html(data, cache_path)
+        _cleanup_old_group_caches(group_id, year, cache_path)
+        return img_bytes

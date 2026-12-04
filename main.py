@@ -421,6 +421,15 @@ async def fetch_pr(item: IName):
         return str(img_bytes)
 
 
+@app.api_route("/qq/re", methods=["GET", "POST"])
+async def fetch_re(item: IName):
+    img_bytes = await ATRIproxy.format_re(item.qq_id, item.osuname)
+    if type(img_bytes) is BytesIO:
+        return StreamingResponse(img_bytes, media_type="image/jpeg")
+    else:
+        return str(img_bytes)
+
+
 @app.api_route("/qq/tdba", methods=["GET", "POST"])
 async def fetch_tdba(item: IName):
     img_bytes = await ATRIproxy.format_tdba(item.qq_id, item.osuname)
@@ -527,10 +536,13 @@ async def fetch_yearly(item: IName):
 
 @app.api_route("/qq/yearly/group", methods=["GET", "POST"])
 async def fetch_yearly_group(item: ItemN):
-    result = await ATRIproxy.format_yearly_group(
-        item.group_id, item.group_member_list, item.year
+    img_bytes = await ATRIproxy.format_yearly_group(
+        item.group_id, item.group_member_list, item.year, item.cache
     )
-    return str(result)
+    if type(img_bytes) is BytesIO:
+        return StreamingResponse(img_bytes, media_type="image/jpeg")
+    else:
+        return str(img_bytes)
 
 
 @app.api_route("/qq/avgstar", methods=["GET", "POST"])

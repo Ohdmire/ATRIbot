@@ -217,6 +217,15 @@ async def draw_pr_html(data, ppresult, output_path=None):
         _build_attr_item("HP", base_attrs["hp"], mod_attrs["hp"], digits=2),
     ]
 
+    is_failed = data.get("passed") is False or data.get("rank") == "F"
+    display_rank = "F" if is_failed else data["rank"]
+    total_objects = (
+        (beatmap.get("count_circles") or 0)
+        + (beatmap.get("count_sliders") or 0)
+        + (beatmap.get("count_spinners") or 0)
+    )
+    completion_percent = _ratio(total_hits, total_objects) * 100 if total_objects else 0.0
+
     view = {
         "title": beatmapset.get("title_unicode") or beatmapset.get("title"),
         "artist": beatmapset.get("artist_unicode") or beatmapset.get("artist"),
@@ -235,9 +244,13 @@ async def draw_pr_html(data, ppresult, output_path=None):
         "country_code": user.get("country_code"),
         "avatar_src": await _ensure_avatar(user),
         "play_time": _play_time(data.get("ended_at")),
-        "grade_src": _asset_uri(path_config.garde_path / f"{data['rank']}.png"),
-        "rank": data["rank"],
-        "is_fc": statistics.get("miss", 0) == 0 and data["max_combo"] >= ppresult["maxcombo"] * 0.98,
+        "grade_src": _asset_uri(path_config.garde_path / f"{display_rank}.png"),
+        "rank": display_rank,
+        "is_failed": is_failed,
+        "completion_percent": completion_percent,
+        "is_fc": (not is_failed)
+        and statistics.get("miss", 0) == 0
+        and data["max_combo"] >= ppresult["maxcombo"] * 0.98,
         "mods": mods,
         "pp": pp,
         "has_official_pp": has_official_pp,

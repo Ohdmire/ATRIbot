@@ -264,7 +264,7 @@ def get_group_yearly_pass_stats(user_ids, year):
                     {"$match": {"y_mods": {"$nin": ["CL", None]}}},
                     {"$group": {"_id": "$y_mods", "count": {"$sum": 1}}},
                     {"$sort": {"count": -1}},
-                    {"$limit": 5},
+                    {"$limit": 8},
                 ],
             }
         },
@@ -278,3 +278,16 @@ def get_usernames(user_ids):
 
     users = db_user.find({"id": {"$in": list(user_ids)}})
     return {user["id"]: user.get("username", str(user["id"])) for user in users}
+
+
+def get_users_info(user_ids):
+
+    users = db_user.find({"id": {"$in": list(user_ids)}})
+    return {
+        user["id"]: {
+            "id": user["id"],
+            "username": user.get("username", str(user["id"])),
+            "avatar_url": user.get("avatar_url"),
+        }
+        for user in users
+    }

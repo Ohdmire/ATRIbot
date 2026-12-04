@@ -34,8 +34,20 @@ def _mod_src(mod):
     return _asset_uri(path_config.mods_path / f"{mod}.svg")
 
 
-def draw_yearly_html(data, output_path=None):
+def format_tth(hits):
+    hits = int(hits or 0)
+    if hits >= 10000:
+        val = hits / 10000
+        text = f"{val:,.2f}".rstrip("0").rstrip(".")
+        return {"value": text, "unit": "W/tth"}
+    if hits >= 1000:
+        val = hits / 1000
+        text = f"{val:.2f}".rstrip("0").rstrip(".")
+        return {"value": text, "unit": "k/tth"}
+    return {"value": f"{hits}", "unit": "/tth"}
 
+
+def _prepare_common(data):
     max_month = data["max_month_count"] or 1
     months = [
         {
@@ -68,14 +80,57 @@ def draw_yearly_html(data, output_path=None):
         for score in data["top_pp"]
     ]
 
+    tth = format_tth(data.get("total_hits", 0))
+    return months, ranks, mods, top_pp, tth
+
+
+def draw_yearly_html(data, output_path=None):
+    months, ranks, mods, top_pp, tth = _prepare_common(data)
+
     template = env.get_template(path_config.yearly_html_template_file_path.name)
     html_content = template.render(
         data=data,
+        tth=tth,
         months=months,
         month_bar_height=MONTH_BAR_HEIGHT,
         ranks=ranks,
         mods=mods,
         top_pp=top_pp,
+        font_src=FONT_PATH.as_uri(),
+    )
+
+    return render_html_to_jpeg(
+        html_content,
+        width=YEARLY_WIDTH,
+        output_path=Path(output_path) if output_path else None,
+        base_url=PROJECT_ROOT,
+    )
+
+
+def draw_yearly_group_html(data, output_path=None):
+    months, ranks, mods, top_pp, tth = _prepare_common(data)
+
+    max_player_count = max(
+        (p["count"] for p in data["top_players"]), default=1
+    ) or 1
+    top_players = [
+        {
+            **player,
+            "percent": max(4.0, player["count"] / max_player_count * 100),
+        }
+        for player in data["top_players"]
+    ]
+
+    template = env.get_template(path_config.yearly_group_html_template_file_path.name)
+    html_content = template.render(
+        data=data,
+        tth=tth,
+        months=months,
+        month_bar_height=MONTH_BAR_HEIGHT,
+        ranks=ranks,
+        mods=mods,
+        top_pp=top_pp,
+        top_players=top_players,
         font_src=FONT_PATH.as_uri(),
     )
 

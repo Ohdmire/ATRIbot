@@ -65,7 +65,12 @@ from ATRIlib.replay_similarity import (
     calculate_group_replay_similarity,
     calculate_replay_similarity,
 )
-from ATRIlib.score import calculate_pr_score, calculate_score, update_scores_to_db
+from ATRIlib.score import (
+    calculate_pr_score,
+    calculate_re_score,
+    calculate_score,
+    update_scores_to_db,
+)
 from ATRIlib.tdba import calculate_tdba, calculate_tdba_sim
 from ATRIlib.TOOLS.CommonTools import sort_dict_by_value
 from ATRIlib.update import update_user_avatar
@@ -787,12 +792,17 @@ async def format_yearly(qq_id, osuname, year=None):
     return img
 
 
-async def format_yearly_group(group_id, group_member_list, year=None):
+async def format_yearly_group(group_id, group_member_list, year=None, cache=True):
 
+    before_query = None
     if group_member_list:
-        format_job_update_group_list(group_id, group_member_list)
+        before_query = lambda: format_job_update_group_list(
+            group_id, group_member_list
+        )
 
-    result = await calculate_group_yearly(group_id, year)
+    result = await calculate_group_yearly(
+        group_id, year=year, cache=cache, before_query=before_query
+    )
 
     return result
 
@@ -809,6 +819,15 @@ async def format_pr(qq_id, osuname):
     userstruct = await get_userstruct_automatically(qq_id, osuname)
     user_id = userstruct["id"]
     raw = await calculate_pr_score(user_id)
+
+    return raw
+
+
+async def format_re(qq_id, osuname):
+
+    userstruct = await get_userstruct_automatically(qq_id, osuname)
+    user_id = userstruct["id"]
+    raw = await calculate_re_score(user_id)
 
     return raw
 

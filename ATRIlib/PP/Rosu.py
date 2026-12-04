@@ -34,7 +34,9 @@ def _build_map_attrs(beatmap, mods=None):
 
 
 # 计算pp(ranked or unranked)
-async def calculate_pp_if_all(beatmap_id, mods, acc, combo, Temp=True):
+async def calculate_pp_if_all(
+    beatmap_id, mods, acc, combo, Temp=True, statistics=None, passed_objects=None
+):
 
     result = {}
 
@@ -83,17 +85,29 @@ async def calculate_pp_if_all(beatmap_id, mods, acc, combo, Temp=True):
     result['fullaccpp'] = attrs.pp_accuracy
 
     result['maxcombo'] = attrs.difficulty.max_combo
-
-    perf.set_accuracy(acc)
-    perf.set_combo(combo)
-    attrs = perf.calculate(map)
-    result['pp'] = attrs.pp
-
-    result['aimpp'] = attrs.pp_aim
-    result['speedpp'] = attrs.pp_speed
-    result['accpp'] = attrs.pp_accuracy
-
     result['difficulty'] = attrs.difficulty.stars
+
+    if passed_objects is not None and passed_objects <= 0:
+        result['pp'] = 0.0
+        result['aimpp'] = 0.0
+        result['speedpp'] = 0.0
+        result['accpp'] = 0.0
+    else:
+        perf.set_accuracy(acc)
+        perf.set_combo(combo)
+        if statistics is not None:
+            perf.set_n300(statistics.get('great', 0))
+            perf.set_n100(statistics.get('ok', 0))
+            perf.set_n50(statistics.get('meh', 0))
+            perf.set_misses(statistics.get('miss', 0))
+        if passed_objects is not None:
+            perf.set_passed_objects(passed_objects)
+        attrs = perf.calculate(map)
+        result['pp'] = attrs.pp
+        result['aimpp'] = attrs.pp_aim
+        result['speedpp'] = attrs.pp_speed
+        result['accpp'] = attrs.pp_accuracy
+
     result['base_attrs'] = _build_map_attrs(map)
     result['mod_attrs'] = _build_map_attrs(map, mods)
 

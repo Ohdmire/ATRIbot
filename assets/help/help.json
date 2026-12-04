@@ -228,31 +228,31 @@
       ]
     },
     {
-      "command": "yearly",
+      "command": "年度总结",
       "aliases": [],
       "params": [
         "(*username)"
       ],
       "description": "生成个人今年的年度pass总结图",
       "examples": [
-        "!yearly ATRI1024"
+        "!年度总结 ATRI1024"
       ],
       "note": [
         "只统计bot数据库中记录的pass成绩"
       ]
     },
     {
-      "command": "yearlygroup",
+      "command": "群年度总结",
       "aliases": [],
       "params": [
         "/"
       ],
-      "description": "统计本群今年的pass成绩数据",
+      "description": "生成本群今年的年度pass总结图",
       "examples": [
-        "!yearlygroup"
+        "!群年度总结"
       ],
       "note": [
-        "只统计本群已绑定玩家"
+        "只统计本群已绑定玩家，同一天内返回缓存"
       ]
     },
     {
@@ -308,6 +308,20 @@
       "description": "查询最近游玩并pass成绩",
       "examples": [
         "!apr ATRI1024"
+      ],
+      "note": [
+        "/"
+      ]
+    },
+    {
+      "command": "are",
+      "aliases": [],
+      "params": [
+        "(*username)"
+      ],
+      "description": "查询最近游玩成绩（包含未pass）",
+      "examples": [
+        "!are ATRI1024"
       ],
       "note": [
         "/"

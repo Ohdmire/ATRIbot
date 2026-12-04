@@ -118,6 +118,15 @@ async def get_user_passrecent_info(user_id):
             return data
 
 @rate_limited()
+async def get_user_recent_info(user_id):
+    url = f'https://osu.ppy.sh/api/v2/users/{user_id}/scores/recent?legacy_only=0&include_fails=1&mode=osu&limit=100'
+
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url, headers=headers) as response:
+            data = await response.json()
+            return data
+
+@rate_limited()
 async def get_user_recentscore_info_stable(user_id):
     url = f'https://osu.ppy.sh/api/v2/users/{user_id}/scores/recent?legacy_only=1&include_fails=1&mode=osu&limit=100'
 
