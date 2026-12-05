@@ -268,24 +268,22 @@ async def fetch_beatmap_file_async_one(beatmap_id, Temp=True):
         filepath = beatmaps_path_tmp / f'{beatmap_id}.osu'
     else:
         filepath = beatmaps_path / f'{beatmap_id}.osu'
-    if filepath.exists():
+    if filepath.exists() and filepath.stat().st_size > 0:
         return
-    else:
-        beatmap_ids = [beatmap_id]
-    await download_osu_async(beatmap_ids, Temp=Temp)
+    await download_osu_async([beatmap_id], Temp=Temp)
 
 
 # 批量获取谱面(ranked or unranked)
 async def fetch_beatmap_file_async_all(beatmap_id_list, Temp=False):
+    target_dir = beatmaps_path_tmp if Temp else beatmaps_path
     beatmap_ids = []
-    for beatmap_id in beatmap_id_list:
-        file_path = beatmaps_path / f'{beatmap_id}.osu'
-        if file_path.exists():
-            pass
-        else:
+    for beatmap_id in dict.fromkeys(beatmap_id_list):
+        file_path = target_dir / f'{beatmap_id}.osu'
+        if not (file_path.exists() and file_path.stat().st_size > 0):
             beatmap_ids.append(beatmap_id)
 
-    await download_osu_async(beatmap_ids, Temp=Temp)
+    if beatmap_ids:
+        await download_osu_async(beatmap_ids, Temp=Temp)
 
 # 获取新闻
 async def download_news_markdown(title, url):

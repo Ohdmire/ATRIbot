@@ -557,10 +557,12 @@ async def format_choke(qq_id, osuname):
     for key, value in result_dict.items():
         result_text += f"bp{key + 1}:{round(value)}  "
         if (count + 1) % 2 == 0:
-            result_text += f"\n"
+            result_text += "\n"
         count += 1
 
-    result_text += f"\n你一共choke了:{count + 1}张图\n"
+    if count > 0 and not result_text.endswith("\n"):
+        result_text += "\n"
+    result_text += f"你一共choke了:{count}张图\n"
 
     return result_text
 
