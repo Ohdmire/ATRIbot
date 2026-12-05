@@ -80,7 +80,6 @@ async def app_lifespan(app: FastAPI):
         "data/tmp/pr",
         "data/tmp/medal",
         "data/tmp/medal_pr",
-        "data/medal",
         "data/tmp/profile",
         "data/tmp/news",
         "data/news",

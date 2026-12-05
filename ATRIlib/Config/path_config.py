@@ -38,8 +38,6 @@ rank_path = Path('./assets/RankingStatus')
 logo_path = Path('./assets/logo')
 
 medal_path = Path('./assets/medal/')
-medal_data_file_path = Path('./data/medal/medals.json')
-medal_translations_file_path = Path('./data/medal/medal_translations.json')
 medal_html_template_file_path = Path('./assets/templates/medal.html')
 medal_result_path = Path('./data/tmp/medal')
 

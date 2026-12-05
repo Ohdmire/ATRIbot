@@ -1,6 +1,5 @@
 import copy
 import difflib
-import json
 import logging
 import os
 import re
@@ -8,6 +7,7 @@ from datetime import datetime
 
 import aiohttp
 import requests
+from pymongo import UpdateOne
 
 from ATRIlib.Config import path_config
 from ATRIlib.DB.Mongodb import db_medal, db_user
@@ -21,37 +21,6 @@ from ATRIlib.TOOLS.Download import download_medal_async
 
 OSEKAI_MEDALS_API = "https://inex.osekai.net/api/medals/get_all"
 OSEKAI_MEDAL_ASSET_BASE_URL = "https://inex.osekai.net/assets/osu/web"
-MEDAL_TRANSLATE_FIELDS = ("Description", "Instructions", "Solution")
-_MEDAL_TRANSLATIONS_CACHE = None
-
-
-def _load_medal_translations():
-    global _MEDAL_TRANSLATIONS_CACHE
-    if _MEDAL_TRANSLATIONS_CACHE is not None:
-        return _MEDAL_TRANSLATIONS_CACHE
-
-    trans_path = path_config.medal_translations_file_path
-    if trans_path.exists():
-        try:
-            _MEDAL_TRANSLATIONS_CACHE = json.loads(trans_path.read_text(encoding="utf-8"))
-            return _MEDAL_TRANSLATIONS_CACHE
-        except Exception as e:
-            logging.warning(f"读取本地 medal 翻译失败: {trans_path} {type(e)} {e}")
-
-    _MEDAL_TRANSLATIONS_CACHE = {}
-    return _MEDAL_TRANSLATIONS_CACHE
-
-
-def _load_medals_from_file():
-    data_path = path_config.medal_data_file_path
-    if not data_path.exists():
-        return []
-    try:
-        data = json.loads(data_path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception as e:
-        logging.warning(f"读取本地 medals.json 失败: {data_path} {type(e)} {e}")
-        return []
 
 
 def _plain_text(value):
@@ -69,25 +38,27 @@ def _translate_medal(medal):
     translated = copy.deepcopy(medal)
     translated.pop("_id", None)
 
-    translations = _load_medal_translations()
-    local_trans = translations.get(str(translated.get("Medal_ID"))) or {}
-
     name = _plain_text(translated.get("Name"))
     if name:
-        translated_name = _plain_text(local_trans.get("Name"))
+        translated_name = _plain_text(translated.get("Name_ZH"))
         if translated_name and translated_name != name:
             translated["Name"] = f"{name}（{translated_name}）"
         else:
             translated["Name"] = name
 
-    for field in MEDAL_TRANSLATE_FIELDS:
-        local_raw = local_trans.get(field)
-        raw = translated.get(field)
-        if field == "Solution":
-            translated[field] = str(local_raw).strip() if local_raw and str(local_raw).strip() else (str(raw).strip() if raw is not None else None)
-        else:
-            local_text = _plain_text(local_raw)
-            translated[field] = local_text if local_text else _plain_text(raw)
+    for field, zh_field in (
+        ("Description", "Description_ZH"),
+        ("Instructions", "Instructions_ZH"),
+    ):
+        zh_text = _plain_text(translated.get(zh_field))
+        translated[field] = zh_text if zh_text else _plain_text(translated.get(field))
+
+    solution_raw = (
+        translated.get("Solution_ZH")
+        or translated.get("Solution_Translated")
+        or translated.get("Solution")
+    )
+    translated["Solution"] = str(solution_raw).strip() if solution_raw is not None and str(solution_raw).strip() else None
 
     return translated
 
@@ -128,8 +99,6 @@ def _ensure_local_medal_icon(medal, cache=True):
 def calculate_medal(medalid, cache=True):
 
     medalstrct = get_medal_list_from_db(int(medalid))
-    if not medalstrct:
-        medalstrct = [m for m in _load_medals_from_file() if m.get("Medal_ID") == int(medalid)]
 
     if not medalstrct:
         raise ValueError(f"无法在数据库中找到{medalid}的数据")
@@ -149,8 +118,6 @@ def search_medal_by_name(name):
         raise ValueError("medal_name 不能为空")
 
     medals = list(db_medal.find({}))
-    if not medals:
-        medals = _load_medals_from_file()
     if not medals:
         raise ValueError("medal 数据库为空，请先调用 medal/update")
 
@@ -314,7 +281,11 @@ async def calculate_special_medal(user_id):
 
 
 async def download_all_medals():
-    headers = {"User-Agent": "Mozilla/5.0"}
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Cookie": "lang=zh_CN",
+    }
     async with aiohttp.ClientSession(headers=headers) as session:
         async with session.get(
             OSEKAI_MEDALS_API, timeout=aiohttp.ClientTimeout(total=60)
@@ -330,15 +301,13 @@ async def download_all_medals():
     if not isinstance(medalstruct, list) or not medalstruct:
         raise ValueError("Osekai medals API 返回的数据中没有有效的 content 列表，未写入数据")
 
-    path_config.medal_data_file_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path_config.medal_data_file_path.with_suffix(".json.tmp")
-    tmp_path.write_text(
-        json.dumps(medalstruct, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    os.replace(tmp_path, path_config.medal_data_file_path)
-
-    db_medal.drop()
-    db_medal.insert_many(medalstruct)
+    operations = [
+        UpdateOne({"Medal_ID": medal["Medal_ID"]}, {"$set": medal}, upsert=True)
+        for medal in medalstruct
+        if medal.get("Medal_ID") is not None
+    ]
+    if operations:
+        db_medal.bulk_write(operations)
 
     medals_urls = []
     medals_ids = []
