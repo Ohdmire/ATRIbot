@@ -29,8 +29,9 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 
-# 复制requirements.txt文件
+# 复制requirements.txt和预编译wheel
 COPY requirements.txt .
+COPY wheels ./wheels
 
 # 使用pip镜像并安装Python依赖
 RUN pip config set global.index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple \
