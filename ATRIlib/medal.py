@@ -1,16 +1,14 @@
 import copy
 import difflib
-import hashlib
-import io
 import json
 import logging
+import os
 import re
 from datetime import datetime
 
 import aiohttp
 import requests
 
-from ATRIlib.API.deepseek import translate_with_prompt
 from ATRIlib.Config import path_config
 from ATRIlib.DB.Mongodb import db_medal, db_user
 from ATRIlib.DB.pipeline_medal import (
@@ -21,14 +19,39 @@ from ATRIlib.DRAW.draw_medal_html import draw_medal_html
 from ATRIlib.DRAW.draw_user_medals_html import draw_user_medals_html
 from ATRIlib.TOOLS.Download import download_medal_async
 
-OSEKAI_MEDALS_API = "https://inex.osekai.net/medals/"
+OSEKAI_MEDALS_API = "https://inex.osekai.net/api/medals/get_all"
 OSEKAI_MEDAL_ASSET_BASE_URL = "https://inex.osekai.net/assets/osu/web"
-MEDAL_TRANSLATE_SYSTEM_PROMPT = """你是 osu! 成就(medal)奖牌说明的中文翻译助手。
-只输出译文，不要解释，不要添加引号。
-保留 osu!、Stable、Lazer、mod 缩写、谱面标题、用户名、URL 和数字。
-术语约定：beatmap 翻译为谱面，mods 翻译为模组，combo 翻译为连击，pass 翻译为通过，FC 保持 FC。
-如果文本是短句、说明或解法，保持原文语气并翻译成自然简洁的中文。"""
 MEDAL_TRANSLATE_FIELDS = ("Description", "Instructions", "Solution")
+_MEDAL_TRANSLATIONS_CACHE = None
+
+
+def _load_medal_translations():
+    global _MEDAL_TRANSLATIONS_CACHE
+    if _MEDAL_TRANSLATIONS_CACHE is not None:
+        return _MEDAL_TRANSLATIONS_CACHE
+
+    trans_path = path_config.medal_translations_file_path
+    if trans_path.exists():
+        try:
+            _MEDAL_TRANSLATIONS_CACHE = json.loads(trans_path.read_text(encoding="utf-8"))
+            return _MEDAL_TRANSLATIONS_CACHE
+        except Exception as e:
+            logging.warning(f"读取本地 medal 翻译失败: {trans_path} {type(e)} {e}")
+
+    _MEDAL_TRANSLATIONS_CACHE = {}
+    return _MEDAL_TRANSLATIONS_CACHE
+
+
+def _load_medals_from_file():
+    data_path = path_config.medal_data_file_path
+    if not data_path.exists():
+        return []
+    try:
+        data = json.loads(data_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception as e:
+        logging.warning(f"读取本地 medals.json 失败: {data_path} {type(e)} {e}")
+        return []
 
 
 def _plain_text(value):
@@ -42,62 +65,60 @@ def _plain_text(value):
     return text.strip() or None
 
 
-def _medal_hash(medal):
-    medal_for_hash = copy.deepcopy(medal)
-    medal_for_hash.pop("_id", None)
-    raw = json.dumps(medal_for_hash, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
-
-
-def _read_cached_image(cache_file):
-    with open(cache_file, "rb") as f:
-        img_byte_arr = io.BytesIO(f.read())
-    img_byte_arr.seek(0)
-    logging.info(f"返回medal缓存: {cache_file}")
-    return img_byte_arr
-
-
 def _translate_medal(medal):
     translated = copy.deepcopy(medal)
     translated.pop("_id", None)
 
+    translations = _load_medal_translations()
+    local_trans = translations.get(str(translated.get("Medal_ID"))) or {}
+
     name = _plain_text(translated.get("Name"))
     if name:
-        translated_name = translate_with_prompt(name, MEDAL_TRANSLATE_SYSTEM_PROMPT)
+        translated_name = _plain_text(local_trans.get("Name"))
         if translated_name and translated_name != name:
             translated["Name"] = f"{name}（{translated_name}）"
         else:
             translated["Name"] = name
 
     for field in MEDAL_TRANSLATE_FIELDS:
-        text = _plain_text(translated.get(field))
-        if not text:
-            translated[field] = text
-            continue
-        translated[field] = translate_with_prompt(text, MEDAL_TRANSLATE_SYSTEM_PROMPT)
+        local_raw = local_trans.get(field)
+        raw = translated.get(field)
+        if field == "Solution":
+            translated[field] = str(local_raw).strip() if local_raw and str(local_raw).strip() else (str(raw).strip() if raw is not None else None)
+        else:
+            local_text = _plain_text(local_raw)
+            translated[field] = local_text if local_text else _plain_text(raw)
 
     return translated
 
 
-def _ensure_local_medal_icon(medal):
+def _ensure_local_medal_icon(medal, cache=True):
     medal_id = medal["Medal_ID"]
     local_icon = path_config.medal_path / f"{medal_id}.png"
-    if local_icon.exists():
+    if cache and local_icon.exists() and local_icon.stat().st_size > 0:
         return
 
     link = medal.get("Link")
     if not link:
+        if local_icon.exists() and local_icon.stat().st_size > 0:
+            return
         raise FileNotFoundError(f"medal {medal_id} 没有 Link，无法下载图标")
     if not link.startswith(("http://", "https://")):
         link = f"{OSEKAI_MEDAL_ASSET_BASE_URL}/{link}"
 
     try:
-        response = requests.get(link, timeout=20)
-        response.raise_for_status()
+        response = requests.get(link, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        if response.status_code != 200 or not response.content:
+            raise ValueError(f"HTTP {response.status_code}")
         path_config.medal_path.mkdir(parents=True, exist_ok=True)
-        local_icon.write_bytes(response.content)
+        tmp_icon = local_icon.with_suffix(".png.tmp")
+        tmp_icon.write_bytes(response.content)
+        os.replace(tmp_icon, local_icon)
     except Exception as e:
         logging.warning(f"下载medal图标失败: {medal_id} {link} {type(e)} {e}")
+        if local_icon.exists() and local_icon.stat().st_size > 0:
+            logging.warning(f"保留现有medal图标缓存: {local_icon}")
+            return
         raise FileNotFoundError(f"medal {medal_id} 图标不存在且下载失败: {link}") from e
 
     if not local_icon.exists():
@@ -107,19 +128,17 @@ def _ensure_local_medal_icon(medal):
 def calculate_medal(medalid, cache=True):
 
     medalstrct = get_medal_list_from_db(int(medalid))
+    if not medalstrct:
+        medalstrct = [m for m in _load_medals_from_file() if m.get("Medal_ID") == int(medalid)]
 
     if not medalstrct:
         raise ValueError(f"无法在数据库中找到{medalid}的数据")
 
     medal = medalstrct[0]
-    _ensure_local_medal_icon(medal)
-    medal_hash = _medal_hash(medal)
-    cache_file = path_config.medal_result_path / f"{int(medalid)}-{medal_hash}.png"
+    _ensure_local_medal_icon(medal, cache=cache)
+    translated = _translate_medal(medal)
 
-    if cache and cache_file.exists():
-        return _read_cached_image(cache_file)
-
-    raw = draw_medal_html(_translate_medal(medal), output_path=cache_file)
+    raw = draw_medal_html(translated)
 
     return raw
 
@@ -130,6 +149,8 @@ def search_medal_by_name(name):
         raise ValueError("medal_name 不能为空")
 
     medals = list(db_medal.find({}))
+    if not medals:
+        medals = _load_medals_from_file()
     if not medals:
         raise ValueError("medal 数据库为空，请先调用 medal/update")
 
@@ -293,25 +314,31 @@ async def calculate_special_medal(user_id):
 
 
 async def download_all_medals():
-    async with aiohttp.ClientSession() as session:
+    headers = {"User-Agent": "Mozilla/5.0"}
+    async with aiohttp.ClientSession(headers=headers) as session:
         async with session.get(
             OSEKAI_MEDALS_API, timeout=aiohttp.ClientTimeout(total=60)
         ) as response:
-            response.raise_for_status()
-            response_text = await response.text()
-
-    match = re.search(r"const\s+medals_preload\s*=\s*(\{[\s\S]*?\});", response_text)
-    if not match:
-        raise ValueError("Osekai medals 页面中没有找到 medals_preload")
-    payload = json.loads(match.group(1))
+            if response.status != 200:
+                logging.warning(
+                    f"更新 medal 数据失败，HTTP 状态码非 200 ({response.status})，跳过写入"
+                )
+                raise ValueError(f"Osekai medals API 返回 HTTP {response.status}，未写入数据")
+            payload = await response.json()
 
     medalstruct = payload.get("content")
-    if not isinstance(medalstruct, list):
-        raise ValueError("Osekai medals API 返回的数据中没有 content 列表")
+    if not isinstance(medalstruct, list) or not medalstruct:
+        raise ValueError("Osekai medals API 返回的数据中没有有效的 content 列表，未写入数据")
+
+    path_config.medal_data_file_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path_config.medal_data_file_path.with_suffix(".json.tmp")
+    tmp_path.write_text(
+        json.dumps(medalstruct, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    os.replace(tmp_path, path_config.medal_data_file_path)
 
     db_medal.drop()
-    if medalstruct:
-        db_medal.insert_many(medalstruct)
+    db_medal.insert_many(medalstruct)
 
     medals_urls = []
     medals_ids = []

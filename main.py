@@ -80,6 +80,7 @@ async def app_lifespan(app: FastAPI):
         "data/tmp/pr",
         "data/tmp/medal",
         "data/tmp/medal_pr",
+        "data/medal",
         "data/tmp/profile",
         "data/tmp/news",
         "data/news",
@@ -101,6 +102,9 @@ async def app_lifespan(app: FastAPI):
     scheduler.add_job(
         job_update_bind_all, trigger="cron", hour=4, minute=2
     )  # 定时更新绑定用户所有
+    scheduler.add_job(
+        job_update_medals, trigger="cron", hour=4, minute=10
+    )  # 每天定时更新medal数据
     scheduler.add_job(
         ATRIproxy.cleanup_brk_cache, trigger="interval", hours=1
     )  # 定时清理brk缓存
@@ -638,6 +642,14 @@ async def job_update_bind_all():
     await asyncio.sleep(60)
     task2 = await ATRIproxy.format_job_update_all_bind_users_info()
     return str(task1 + task2)
+
+
+async def job_update_medals():
+    try:
+        result = await ATRIproxy.format_download_medal()
+        logging.info(f"定时更新 medal 数据完成: {result}")
+    except Exception as e:
+        logging.error(f"定时更新 medal 数据失败: {type(e)} {e}")
 
 
 if __name__ == "__main__":
