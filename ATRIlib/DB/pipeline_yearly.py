@@ -244,8 +244,9 @@ def _user_facet():
             {"$limit": TOP_LIMIT},
         ],
         "mods": [
-            {"$unwind": "$y_mods"},
-            {"$group": {"_id": "$y_mods", "count": {"$sum": 1}}},
+            {"$unwind": {"path": "$y_mods", "preserveNullAndEmptyArrays": True}},
+            # 排除 CL 后未开启任何 mod 的成绩统计为 NM (NoMod)
+            {"$group": {"_id": {"$ifNull": ["$y_mods", "NM"]}, "count": {"$sum": 1}}},
             {"$sort": {"count": -1}},
         ],
         # 群年度要按谱面跨用户合并，这里存全量 (谱面, 次数)
