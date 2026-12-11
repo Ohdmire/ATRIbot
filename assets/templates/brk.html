@@ -1,0 +1,203 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Torus; src: url("{{ font_src }}"); }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Torus, "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif;
+    color: #f2f4f7;
+    background: #0f1115;
+  }
+  .page { width: 1000px; background: #0f1115; padding-bottom: 22px; }
+  .muted { color: rgba(242,244,247,0.5); }
+
+  /* ================= COVER ================= */
+  .cover { position: relative; width: 1000px; height: 260px; overflow: hidden; background: {{ b.accent }}; }
+  .cover img.bg { position: absolute; left: 0; top: 0; width: 1000px; height: 260px; object-fit: cover; }
+  .cover .fade {
+    position: absolute; left: 0; top: 0; width: 1000px; height: 260px;
+    background: linear-gradient(180deg, rgba(15,17,21,0.40) 0%, rgba(15,17,21,0) 20%, rgba(15,17,21,0.15) 34%, rgba(15,17,21,0.7) 58%, rgba(15,17,21,0.95) 82%, #0f1115 97%);
+  }
+  .chips { position: absolute; left: 32px; top: 24px; font-size: 0; white-space: nowrap; }
+  .chip { display: inline-block; height: 26px; line-height: 26px; padding: 0 12px; margin-right: 8px;
+    border-radius: 13px; font-size: 13px; font-weight: 800; letter-spacing: .6px; vertical-align: middle;
+    background: rgba(10,12,16,0.62); color: #fff; }
+  .filter { position: absolute; right: 28px; top: 22px; white-space: nowrap; font-size: 0; }
+  .filter .lbl { display: inline-block; height: 30px; line-height: 30px; padding: 0 12px; border-radius: 15px;
+    background: rgba(10,12,16,0.62); font-size: 12px; letter-spacing: 1.5px; color: rgba(242,244,247,0.75); vertical-align: middle; }
+  .filter img { height: 30px; margin-left: 6px; vertical-align: middle; }
+  .filter .txt { display: inline-block; height: 30px; line-height: 30px; padding: 0 12px; margin-left: 6px;
+    border-radius: 15px; background: rgba(10,12,16,0.62); font-size: 14px; font-weight: 700; vertical-align: middle; }
+
+  .titlebox { position: absolute; left: 32px; bottom: 16px; width: 936px; }
+  .title { font-size: 36px; line-height: 1.12; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { margin-top: 4px; font-size: 17px; color: rgba(242,244,247,0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub .ver { color: {{ b.version_color }}; font-weight: 700; }
+  .sub .dot { color: rgba(242,244,247,0.35); margin: 0 8px; }
+
+  /* ================= ATTR STRIP ================= */
+  .attrs { width: 936px; margin: 6px 32px 0; border-collapse: collapse; table-layout: fixed; }
+  .attrs td { text-align: center; padding: 4px 0; border-left: 1px solid rgba(255,255,255,0.08); }
+  .attrs td:first-child { border-left: 0; }
+  .attrs .al { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: rgba(242,244,247,0.45); }
+  .attrs .av { margin-top: 3px; font-size: 18px; font-weight: 800; white-space: nowrap; }
+
+  /* ================= MY CARD ================= */
+  .me { position: relative; height: 128px; margin: 20px 32px 0; border-radius: 16px;
+    background: linear-gradient(100deg, {{ b.accent }} 0%, #171a20 62%);
+    border: 1px solid {{ b.accent_light }}; }
+  .me .rank { position: absolute; left: 24px; top: 20px; width: 120px; }
+  .me .rank .k { font-size: 12px; letter-spacing: 2px; color: rgba(255,255,255,0.7); }
+  .me .rank .v { margin-top: 2px; font-size: 56px; line-height: 1; font-weight: 800; color: #fff; white-space: nowrap; }
+  .me .rank .v small { font-size: 20px; color: rgba(255,255,255,0.6); font-weight: 400; }
+  .me .avatar { position: absolute; left: 160px; top: 24px; width: 80px; height: 80px; border-radius: 16px; object-fit: cover; }
+  .me .who { position: absolute; left: 260px; top: 26px; width: 260px; }
+  .me .name { font-size: 26px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .me .meta { margin-top: 6px; font-size: 14px; color: rgba(242,244,247,0.6); white-space: nowrap; }
+  .me .mods { margin-top: 8px; font-size: 0; white-space: nowrap; }
+  .me .pp { position: absolute; right: 24px; top: 18px; text-align: right; white-space: nowrap; }
+  .me .pp .k { font-size: 12px; letter-spacing: 2px; color: rgba(242,244,247,0.55); }
+  .me .pp .v { font-size: 52px; line-height: 1.05; font-weight: 800; }
+  .me .pp .v small { font-size: 22px; color: {{ b.accent_light }}; margin-left: 4px; }
+  .me .pp .s { margin-top: 2px; font-size: 15px; color: rgba(242,244,247,0.7); }
+  .me .pp .s b { color: #fff; }
+  .me .grade { position: absolute; right: 230px; top: 28px; width: 84px; height: 72px; object-fit: contain; }
+  .me.empty { background: #171a20; border: 1px dashed rgba(255,255,255,0.18); }
+  .me .none { position: absolute; left: 160px; top: 44px; font-size: 22px; color: rgba(242,244,247,0.55); }
+
+  /* ================= LEADERBOARD ================= */
+  .board-title { margin: 24px 32px 8px; font-size: 13px; letter-spacing: 2px; color: rgba(242,244,247,0.5); }
+  .board-title b { color: #fff; font-weight: 800; letter-spacing: 1px; }
+  table.board { width: 936px; margin: 0 32px; border-collapse: separate; border-spacing: 0 6px; table-layout: fixed; }
+  .board th { font-size: 11px; font-weight: 400; letter-spacing: 1.5px; color: rgba(242,244,247,0.4); text-align: right; padding: 0 12px 0 0; }
+  .board th.l { text-align: left; }
+  .board td { height: 60px; background: #171a20; vertical-align: middle; padding: 0 12px 0 0; text-align: right; white-space: nowrap; }
+  .board td:first-child { border-radius: 12px 0 0 12px; text-align: center; padding: 0; }
+  .board td:last-child { border-radius: 0 12px 12px 0; padding-right: 18px; }
+  .board tr.mine td { background: #1f2430; }
+  .board tr.mine td:first-child { border-left: 4px solid {{ b.accent_light }}; }
+
+  .idx { font-size: 22px; font-weight: 800; color: rgba(242,244,247,0.55); }
+  .idx.r1 { color: #ffd45c; } .idx.r2 { color: #d5dde8; } .idx.r3 { color: #e8a26a; }
+
+  .board td.player { text-align: left; }
+  .player img { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; vertical-align: middle; }
+  .player .txt { display: inline-block; margin-left: 12px; vertical-align: middle; width: 230px; }
+  .player .n { font-size: 18px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .player .d { margin-top: 3px; font-size: 12px; color: rgba(242,244,247,0.45); white-space: nowrap; }
+  .player .d .j3 { color: #5cc8ff; } .player .d .j1 { color: #7ee868; } .player .d .j5 { color: #ffd24c; } .player .d .jm { color: #ff5566; }
+  .tag { display: inline-block; height: 16px; line-height: 16px; padding: 0 6px; margin-left: 6px; border-radius: 8px;
+    font-size: 10px; font-weight: 800; letter-spacing: .8px; vertical-align: 2px; background: rgba(2,208,255,0.18); color: #5fdcff; }
+
+  td.g { text-align: center; padding: 0; }
+  td.g img { height: 30px; vertical-align: middle; }
+  .modrow { font-size: 0; }
+  .modrow img { height: 20px; margin-left: 3px; vertical-align: middle; }
+  .modrow .mt { display: inline-block; height: 20px; line-height: 20px; padding: 0 7px; margin-left: 3px; border-radius: 10px;
+    background: rgba(255,255,255,0.10); font-size: 11px; font-weight: 700; vertical-align: middle; }
+  .num { font-size: 16px; font-weight: 700; }
+  .num small { font-size: 12px; font-weight: 400; color: rgba(242,244,247,0.45); }
+  .ppv { font-size: 20px; font-weight: 800; color: {{ b.accent_light }}; }
+  .ppv small { font-size: 12px; margin-left: 1px; }
+  .ppv.na { color: rgba(242,244,247,0.3); font-size: 16px; }
+  .score { font-size: 18px; font-weight: 800; }
+  .gap { margin-top: 2px; font-size: 11px; color: rgba(242,244,247,0.4); }
+
+  .more { margin: 6px 32px 0; font-size: 13px; color: rgba(242,244,247,0.4); text-align: center; }
+  .foot { margin: 16px 32px 0; font-size: 12px; color: rgba(242,244,247,0.3); letter-spacing: 1px; }
+  .foot .r { float: right; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <!-- COVER -->
+  <div class="cover">
+    {% if b.cover_src %}<img class="bg" src="{{ b.cover_src }}">{% endif %}
+    <div class="fade"></div>
+    <div class="chips">
+      <span class="chip" style="background: {{ b.status_color }}; color: {{ b.status_text_color }};">{{ b.status_text }}</span>
+      <span class="chip" style="background: {{ b.diff_color }}; color: {{ b.diff_text_color }};">★ {{ '%.2f' % b.stars }}</span>
+      <span class="chip">GROUP RANKING{% if b.is_old %} · STABLE{% endif %}</span>
+    </div>
+    <div class="filter">
+      {% if b.filter_mods %}<span class="lbl">MODS</span>{% for m in b.filter_mods %}{% if m.src %}<img src="{{ m.src }}">{% else %}<span class="txt">{{ m.acronym }}</span>{% endif %}{% endfor %}
+      {% else %}<span class="lbl">ALL MODS</span>{% endif %}
+    </div>
+    <div class="titlebox">
+      <div class="title">{{ b.title }}</div>
+      <div class="sub">{{ b.artist }}<span class="dot">/</span><span class="ver">{{ b.version }}</span><span class="dot">/</span>mapped by {{ b.creator }}</div>
+    </div>
+  </div>
+
+  <!-- ATTRS -->
+  <table class="attrs"><tr>
+    {% for a in b.attributes %}<td style="{{ 'width: 190px;' if a.wide else '' }}"><div class="al">{{ a.label }}</div><div class="av">{{ a.value }}</div></td>{% endfor %}
+  </tr></table>
+
+  <!-- MY CARD -->
+  {% if me %}
+  <div class="me">
+    <div class="rank"><div class="k">MY RANK</div><div class="v">#{{ me.index }}<small> / {{ total }}</small></div></div>
+    {% if me.avatar_src %}<img class="avatar" src="{{ me.avatar_src }}">{% endif %}
+    <div class="who">
+      <div class="name">{{ me.username }}</div>
+      <div class="meta">{{ '%.2f' % me.accuracy }}% · {{ me.max_combo }}x · {{ me.ago }}</div>
+      <div class="mods modrow">{% for m in me.mods %}{% if m.src %}<img src="{{ m.src }}" style="height: 22px; margin: 0 4px 0 0;">{% else %}<span class="mt" style="margin: 0 4px 0 0;">{{ m.acronym }}</span>{% endif %}{% endfor %}</div>
+    </div>
+    {% if me.grade_src %}<img class="grade" src="{{ me.grade_src }}">{% endif %}
+    <div class="pp">
+      <div class="k">PERFORMANCE</div>
+      {% if me.pp is not none %}<div class="v">{{ '%.0f' % me.pp }}<small>pp</small></div>{% else %}<div class="v muted">-</div>{% endif %}
+      <div class="s">Score <b>{{ '{:,}'.format(me.score) }}</b></div>
+    </div>
+  </div>
+  {% else %}
+  <div class="me empty">
+    <div class="rank"><div class="k">MY RANK</div><div class="v muted">-</div></div>
+    <div class="none">你在这张谱面上还没有成绩</div>
+  </div>
+  {% endif %}
+
+  <!-- LEADERBOARD -->
+  <div class="board-title"><b>{{ total }}</b> 位群友 · 按分数排序</div>
+  <table class="board">
+    <thead><tr>
+      <th style="width: 56px; text-align: center; padding: 0;">#</th>
+      <th class="l" style="width: 300px;">PLAYER</th>
+      <th style="width: 50px; text-align: center; padding: 0;">RANK</th>
+      <th style="width: 128px;">MODS</th>
+      <th style="width: 86px;">ACC</th>
+      <th style="width: 92px;">COMBO</th>
+      <th style="width: 88px;">PP</th>
+      <th style="padding-right: 18px;">SCORE</th>
+    </tr></thead>
+    <tbody>
+    {% for r in rows %}
+    <tr class="{{ 'mine' if r.mine else '' }}">
+      <td><span class="idx {{ 'r%d' % r.index if r.index <= 3 else '' }}">{{ r.index }}</span></td>
+      <td class="player">
+        {% if r.avatar_src %}<img src="{{ r.avatar_src }}">{% endif %}<div class="txt">
+          <div class="n">{{ r.username }}{% if r.lazer %}<span class="tag">LAZER</span>{% endif %}</div>
+          <div class="d"><span class="j3">{{ r.great }}</span> / <span class="j1">{{ r.ok }}</span> / <span class="j5">{{ r.meh }}</span> / <span class="jm">{{ r.miss }}</span> · {{ r.ago }}</div>
+        </div>
+      </td>
+      <td class="g">{% if r.grade_src %}<img src="{{ r.grade_src }}">{% endif %}</td>
+      <td class="modrow">{% for m in r.mods %}{% if m.src %}<img src="{{ m.src }}">{% else %}<span class="mt">{{ m.acronym }}</span>{% endif %}{% endfor %}</td>
+      <td class="num">{{ '%.2f' % r.accuracy }}<small>%</small></td>
+      <td class="num">{{ r.max_combo }}<small>x</small></td>
+      <td>{% if r.pp is not none %}<span class="ppv">{{ '%.0f' % r.pp }}<small>pp</small></span>{% else %}<span class="ppv na">-</span>{% endif %}</td>
+      <td><div class="score">{{ '{:,}'.format(r.score) }}</div>{% if r.gap %}<div class="gap">-{{ '{:,}'.format(r.gap) }}</div>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% if hidden %}<div class="more">还有 {{ hidden }} 位群友未显示</div>{% endif %}
+
+  <div class="foot">ATRIbot · Beatmap Ranking<span class="r">{{ b.ranked_time }}</span></div>
+</div>
+</body>
+</html>

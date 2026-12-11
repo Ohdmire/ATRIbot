@@ -5,6 +5,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from ATRIlib.Config import path_config
 from ATRIlib.DRAW.html_renderer import render_html_to_jpeg
+from ATRIlib.DRAW.html_theme import accent_from_cover
 from ATRIlib.TOOLS import Download
 from ATRIlib.TOOLS.CommonTools import calc_diff_color
 
@@ -172,10 +173,19 @@ async def draw_pr_html(data, ppresult, output_path=None):
         for label, key in (("Aim", "aimpp"), ("Speed", "speedpp"), ("Acc", "accpp"))
     ]
 
+    # If FC 柱状图：固定档位 + 当前准确率 FC，按 pp 排序
+    current_acc = data["accuracy"] * 100
     if_fc = [
-        {"label": f"{acc}%", "pp": ppresult[f"{acc}fcpp"]}
-        for acc in (95, 96, 97, 98, 99, 100)
+        {"label": f"{acc}%", "pp": ppresult[f"{acc}fcpp"] or 0, "now": False}
+        for acc in (95, 97, 98, 99, 100)
     ]
+    if_fc.append({"label": f"{current_acc:.2f}%", "pp": fcpp or 0, "now": True})
+    if_fc.sort(key=lambda item: item["pp"])
+    fc_max = max(item["pp"] for item in if_fc) or 1
+    fc_floor = min(item["pp"] for item in if_fc) * 0.9
+    for item in if_fc:
+        span = (fc_max - fc_floor) or 1
+        item["h"] = 24 + 52 * max(0.0, (item["pp"] - fc_floor) / span)
 
     mods = []
     for mod in data.get("mods") or []:
@@ -226,7 +236,18 @@ async def draw_pr_html(data, ppresult, output_path=None):
     )
     completion_percent = _ratio(total_hits, total_objects) * 100 if total_objects else 0.0
 
+    cover_file = path_config.cover_path / f"{beatmapset['id']}.jpg"
+    cover_src = await _ensure_cover(beatmapset["id"])
+    accent, accent_light = accent_from_cover(cover_file)
+    pp_value = float(pp or 0)
+    pp_text = f"{pp_value:.2f}"
+
     view = {
+        "accent": accent,
+        "accent_light": accent_light,
+        "pp_int": pp_text.split(".")[0],
+        "pp_dec": pp_text.split(".")[1],
+        "miss": statistics.get("miss", 0),
         "title": beatmapset.get("title_unicode") or beatmapset.get("title"),
         "artist": beatmapset.get("artist_unicode") or beatmapset.get("artist"),
         "creator": beatmapset.get("creator"),
@@ -239,7 +260,7 @@ async def draw_pr_html(data, ppresult, output_path=None):
         "status_text": status_text,
         "status_color": status_color,
         "status_text_color": status_text_color,
-        "cover_src": await _ensure_cover(beatmapset["id"]),
+        "cover_src": cover_src,
         "username": user["username"],
         "country_code": user.get("country_code"),
         "avatar_src": await _ensure_avatar(user),
@@ -252,10 +273,10 @@ async def draw_pr_html(data, ppresult, output_path=None):
         and statistics.get("miss", 0) == 0
         and data["max_combo"] >= ppresult["maxcombo"] * 0.98,
         "mods": mods,
-        "pp": pp,
+        "pp": pp_value,
         "has_official_pp": has_official_pp,
         "fcpp": fcpp,
-        "fc_percent": _ratio(pp, fcpp) * 100,
+        "fc_percent": _ratio(pp_value, fcpp) * 100,
         "accuracy": data["accuracy"] * 100,
         "total_hits": total_hits,
         "max_combo": data["max_combo"],
@@ -269,7 +290,7 @@ async def draw_pr_html(data, ppresult, output_path=None):
     }
 
     template = env.get_template(path_config.pr_html_template_file_path.name)
-    html_content = template.render(score=view, font_src=FONT_PATH.as_uri())
+    html_content = template.render(s=view, font_src=FONT_PATH.as_uri())
 
     if output_path is None:
         output_path = path_config.score_result_path / f"{user['id']}-pr.jpg"

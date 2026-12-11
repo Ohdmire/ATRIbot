@@ -1,853 +1,222 @@
 <!doctype html>
 <html>
 <head>
-  <meta charset="utf-8">
-  <style>
-    @font-face {
-      font-family: Torus;
-      src: url("{{ font_src }}");
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
-    body {
-      margin: 0;
-      font-family: Torus, "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans", sans-serif;
-      color: #f8edf7;
-      background: #160714;
-    }
-
-    .page {
-      width: 1000px;
-      padding-bottom: 24px;
-      background:
-        radial-gradient(circle at 85% 40%, rgba(89, 61, 126, 0.35), transparent 42%),
-        linear-gradient(145deg, #160714 0%, #21101f 54%, #2b1530 100%);
-    }
-
-    /* ---------- hero ---------- */
-    .hero {
-      position: relative;
-      height: 300px;
-      overflow: hidden;
-      border-radius: 0 0 16px 16px;
-      background: linear-gradient(135deg, #2b162c 0%, #473a72 100%);
-    }
-
-    .hero-cover {
-      position: absolute;
-      left: 0;
-      top: 0;
-      width: 1000px;
-      height: 300px;
-      object-fit: cover;
-    }
-
-    .hero-mask {
-      position: absolute;
-      left: 0;
-      top: 0;
-      width: 1000px;
-      height: 300px;
-      background: linear-gradient(90deg, rgba(22, 7, 20, 0.95) 0%, rgba(22, 7, 20, 0.82) 55%, rgba(22, 7, 20, 0.45) 100%);
-    }
-
-    .hero-info {
-      position: absolute;
-      left: 40px;
-      top: 34px;
-      width: 690px;
-    }
-
-    .tags {
-      font-size: 0;
-    }
-
-    .tag {
-      display: inline-block;
-      height: 26px;
-      line-height: 26px;
-      margin-right: 8px;
-      padding: 0 12px;
-      border-radius: 13px;
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.8px;
-      vertical-align: middle;
-    }
-
-    .tag.plain {
-      background: rgba(255, 255, 255, 0.12);
-      color: rgba(255, 247, 255, 0.85);
-      letter-spacing: 0;
-      font-weight: 400;
-    }
-
-    .title {
-      margin-top: 14px;
-      font-size: 40px;
-      line-height: 1.15;
-      font-weight: 800;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .artist {
-      margin-top: 4px;
-      font-size: 22px;
-      color: rgba(255, 247, 255, 0.78);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .difficulty {
-      margin-top: 16px;
-      font-size: 0;
-      white-space: nowrap;
-    }
-
-    .stars {
-      display: inline-block;
-      height: 32px;
-      line-height: 30px;
-      padding: 0 14px;
-      border-radius: 16px;
-      font-size: 17px;
-      font-weight: 800;
-      vertical-align: middle;
-    }
-
-    .star-icon {
-      display: inline-block;
-      width: 14px;
-      height: 14px;
-      margin-right: 5px;
-      vertical-align: -2px;
-    }
-
-    .star-num {
-      display: inline-block;
-      vertical-align: baseline;
-    }
-
-    .version {
-      display: inline-block;
-      max-width: 440px;
-      margin-left: 12px;
-      font-size: 22px;
-      font-weight: 600;
-      vertical-align: middle;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .mapper {
-      margin-top: 10px;
-      font-size: 17px;
-      color: rgba(255, 247, 255, 0.60);
-    }
-
-    .grade {
-      position: absolute;
-      right: 52px;
-      top: 50px;
-      width: 190px;
-      height: 150px;
-      object-fit: contain;
-    }
-
-    .grade-text {
-      position: absolute;
-      right: 52px;
-      top: 50px;
-      width: 190px;
-      font-size: 120px;
-      line-height: 1;
-      text-align: center;
-      font-weight: 800;
-    }
-
-    .fc-badge {
-      position: absolute;
-      right: 77px;
-      top: 214px;
-      width: 140px;
-      height: 30px;
-      line-height: 30px;
-      text-align: center;
-      border-radius: 15px;
-      background: #ff5d98;
-      font-size: 14px;
-      font-weight: 800;
-      letter-spacing: 1px;
-    }
-
-    .fc-badge.failed {
-      background: #e5394f;
-    }
-
-    /* ---------- player strip ---------- */
-    .player {
-      position: relative;
-      height: 96px;
-      margin: -40px 30px 0;
-      padding: 14px 20px;
-      border: 1px solid rgba(255, 255, 255, 0.10);
-      border-radius: 14px;
-      background: rgba(43, 22, 44, 0.96);
-    }
-
-    .avatar {
-      position: absolute;
-      left: 18px;
-      top: 14px;
-      width: 66px;
-      height: 66px;
-      border-radius: 14px;
-      object-fit: cover;
-    }
-
-    .avatar-placeholder {
-      position: absolute;
-      left: 18px;
-      top: 14px;
-      width: 66px;
-      height: 66px;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.10);
-    }
-
-    .player-text {
-      position: absolute;
-      left: 102px;
-      top: 16px;
-    }
-
-    .player-name {
-      font-size: 28px;
-      line-height: 1.1;
-      font-weight: 800;
-    }
-
-    .player-meta {
-      margin-top: 6px;
-      font-size: 15px;
-      color: rgba(255, 247, 255, 0.58);
-    }
-
-    .player-score {
-      color: rgba(255, 247, 255, 0.88);
-      font-weight: 600;
-    }
-
-    .mods {
-      position: absolute;
-      right: 20px;
-      top: 30px;
-      text-align: right;
-      white-space: nowrap;
-    }
-
-    .mod {
-      display: inline-block;
-      margin-left: 6px;
-      vertical-align: middle;
-      text-align: center;
-    }
-
-    .mod img {
-      display: block;
-      height: 34px;
-    }
-
-    .mod-text {
-      display: inline-block;
-      height: 34px;
-      line-height: 34px;
-      padding: 0 14px;
-      border-radius: 17px;
-      background: rgba(255, 255, 255, 0.14);
-      font-size: 16px;
-      font-weight: 600;
-    }
-
-    .mod-speed {
-      font-size: 12px;
-      color: rgba(255, 247, 255, 0.60);
-    }
-
-    /* ---------- content ---------- */
-    .content {
-      padding: 0 30px;
-    }
-
-    .section {
-      margin-top: 22px;
-    }
-
-    .section-title {
-      margin: 0 0 12px;
-      padding-left: 14px;
-      border-left: 5px solid #ff5d98;
-      font-size: 22px;
-      line-height: 1.2;
-      font-weight: 600;
-    }
-
-    .card {
-      padding: 18px 20px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.055);
-    }
-
-    /* ---------- primary stats (PP featured + Acc + Combo) ---------- */
-    .stats-table {
-      width: 100%;
-      border-collapse: separate;
-      border-spacing: 0;
-      table-layout: fixed;
-    }
-
-    .stats-table td {
-      vertical-align: top;
-    }
-
-    .stats-gap {
-      width: 16px;
-    }
-
-    .stat-card {
-      height: 142px;
-      padding: 18px 20px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.055);
-    }
-
-    .stat-card.pp-hero {
-      padding: 16px 24px;
-      border: 1px solid rgba(255, 191, 71, 0.48);
-      border-left: 6px solid #ffbf47;
-      background:
-        radial-gradient(circle at 12% 110%, rgba(255, 93, 152, 0.32), transparent 62%),
-        linear-gradient(135deg, rgba(255, 191, 71, 0.14) 0%, rgba(255, 93, 152, 0.12) 100%);
-    }
-
-    .stat-label {
-      font-size: 14px;
-      letter-spacing: 0.8px;
-      text-transform: uppercase;
-      color: rgba(255, 247, 255, 0.60);
-    }
-
-    .pp-hero .stat-label {
-      color: rgba(255, 224, 155, 0.88);
-      font-weight: 600;
-    }
-
-    .pp-line {
-      margin-top: 6px;
-      white-space: nowrap;
-    }
-
-    .pp-value {
-      font-size: 54px;
-      line-height: 1;
-      font-weight: 800;
-      color: #ffbf47;
-    }
-
-    .pp-unit {
-      margin-left: 5px;
-      font-size: 24px;
-      font-weight: 600;
-      color: rgba(255, 214, 128, 0.85);
-    }
-
-    .stat-value {
-      margin-top: 12px;
-      font-size: 40px;
-      line-height: 1.05;
-      font-weight: 800;
-      white-space: nowrap;
-    }
-
-    .stat-value .unit {
-      margin-left: 3px;
-      font-size: 18px;
-      font-weight: 400;
-      color: rgba(255, 247, 255, 0.60);
-    }
-
-    .stat-sub {
-      margin-top: 8px;
-      font-size: 14px;
-      color: rgba(255, 247, 255, 0.52);
-      white-space: nowrap;
-    }
-
-    .pp-hero .stat-sub {
-      margin-top: 7px;
-      color: rgba(255, 247, 255, 0.72);
-    }
-
-    .pp-hero .stat-sub b {
-      color: #ffbf47;
-    }
-
-    .track {
-      height: 7px;
-      margin-top: 10px;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.12);
-      overflow: hidden;
-    }
-
-    .fill {
-      height: 7px;
-      border-radius: 4px;
-      background: linear-gradient(90deg, #ff5d98 0%, #ffbf47 100%);
-    }
-
-    .fill.combo {
-      background: #8f7cd6;
-    }
-
-    /* ---------- split ---------- */
-    .split {
-      width: 100%;
-      border-collapse: separate;
-      border-spacing: 0;
-      table-layout: fixed;
-    }
-
-    .split > tbody > tr > td {
-      vertical-align: top;
-    }
-
-    .split .gap {
-      width: 16px;
-    }
-
-    /* ---------- judgements (2x2 colored tiles, no bars) ---------- */
-    .judge-card {
-      height: 228px;
-      padding: 8px;
-    }
-
-    .judge-grid {
-      width: 100%;
-      height: 210px;
-      border-collapse: separate;
-      border-spacing: 10px;
-      table-layout: fixed;
-    }
-
-    .judge-tile {
-      padding: 12px 16px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-left-width: 5px;
-      vertical-align: middle;
-    }
-
-    .judge-head {
-      width: 100%;
-      border-collapse: collapse;
-    }
-
-    .judge-label {
-      font-size: 16px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-    }
-
-    .judge-pct {
-      font-size: 13px;
-      text-align: right;
-      color: rgba(255, 247, 255, 0.58);
-    }
-
-    .judge-count {
-      margin-top: 6px;
-      font-size: 36px;
-      line-height: 1.05;
-      font-weight: 800;
-    }
-
-    /* ---------- pp breakdown ---------- */
-    .pp-card {
-      height: 228px;
-      padding: 34px 20px;
-    }
-
-    .row {
-      height: 38px;
-      line-height: 38px;
-      white-space: nowrap;
-    }
-
-    .row + .row {
-      margin-top: 22px;
-    }
-
-    .row-label {
-      display: inline-block;
-      width: 62px;
-      font-size: 18px;
-      font-weight: 800;
-      vertical-align: middle;
-    }
-
-    .row-track {
-      display: inline-block;
-      width: 178px;
-      height: 12px;
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.10);
-      vertical-align: middle;
-      overflow: hidden;
-    }
-
-    .row-fill {
-      height: 12px;
-      border-radius: 6px;
-    }
-
-    .row-value {
-      display: inline-block;
-      width: 88px;
-      font-size: 18px;
-      font-weight: 600;
-      text-align: right;
-      vertical-align: middle;
-    }
-
-    .row-sub {
-      display: inline-block;
-      width: 76px;
-      font-size: 13px;
-      text-align: right;
-      color: rgba(255, 247, 255, 0.50);
-      vertical-align: middle;
-    }
-
-    /* ---------- if fc ---------- */
-    .iffc {
-      width: 960px;
-      border-collapse: separate;
-      border-spacing: 10px 0;
-      margin: 0 -10px;
-      table-layout: fixed;
-    }
-
-    .iffc td {
-      width: 112px;
-      height: 82px;
-      padding: 10px 6px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.045);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      text-align: center;
-      vertical-align: middle;
-    }
-
-    .iffc td.current {
-      width: 208px;
-      padding: 10px 14px;
-      border: 1.5px solid rgba(255, 93, 152, 0.85);
-      border-left: 5px solid #ff5d98;
-      background:
-        radial-gradient(circle at 18% 110%, rgba(255, 191, 71, 0.24), transparent 65%),
-        linear-gradient(135deg, rgba(255, 93, 152, 0.28) 0%, rgba(143, 124, 214, 0.18) 100%);
-    }
-
-    .iffc .acc {
-      font-size: 13px;
-      color: rgba(255, 247, 255, 0.55);
-    }
-
-    .iffc .pp {
-      margin-top: 5px;
-      font-size: 22px;
-      line-height: 1.1;
-      font-weight: 700;
-      color: rgba(255, 247, 255, 0.85);
-    }
-
-    .iffc .pp span {
-      margin-left: 2px;
-      font-size: 12px;
-      font-weight: 400;
-      color: rgba(255, 247, 255, 0.50);
-    }
-
-    .iffc td.current .acc {
-      font-size: 14px;
-      font-weight: 700;
-      color: #ff9ec6;
-      letter-spacing: 0.3px;
-    }
-
-    .iffc td.current .pp {
-      margin-top: 4px;
-      font-size: 32px;
-      line-height: 1.05;
-      font-weight: 800;
-      color: #ffbf47;
-    }
-
-    .iffc td.current .pp span {
-      margin-left: 3px;
-      font-size: 16px;
-      font-weight: 600;
-      color: rgba(255, 214, 128, 0.85);
-    }
-
-    /* ---------- attributes ---------- */
-    .attrs {
-      width: 100%;
-      border-collapse: collapse;
-      table-layout: fixed;
-    }
-
-    .attrs td {
-      text-align: center;
-      vertical-align: top;
-      padding: 4px 0;
-    }
-
-    .attrs td + td {
-      border-left: 1px solid rgba(255, 255, 255, 0.10);
-    }
-
-    .attr-label {
-      font-size: 13px;
-      letter-spacing: 1px;
-      color: rgba(255, 247, 255, 0.50);
-    }
-
-    .attr-value {
-      margin-top: 4px;
-      font-size: 22px;
-      line-height: 1.15;
-      font-weight: 600;
-    }
-
-    .attr-delta {
-      margin-top: 4px;
-      font-size: 13px;
-      line-height: 1;
-      font-weight: 600;
-    }
-
-    .attr-delta.up {
-      color: #ff7597;
-    }
-
-    .attr-delta.down {
-      color: #5ce0a8;
-    }
-
-    .footer {
-      margin-top: 20px;
-      text-align: center;
-      font-size: 14px;
-      color: rgba(255, 247, 255, 0.40);
-    }
-  </style>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Torus; src: url("{{ font_src }}"); }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Torus, "Noto Sans CJK SC", "Noto Sans CJK JP", sans-serif;
+    color: #f2f4f7;
+    background: #0f1115;
+  }
+  .page { width: 1000px; background: #0f1115; padding-bottom: 22px; }
+
+  /* ================= COVER ================= */
+  .cover {
+    position: relative; width: 1000px; height: 300px; overflow: hidden;
+    background: {{ s.accent }};
+  }
+  .cover img.bg { position: absolute; left: 0; top: 0; width: 1000px; height: 300px; object-fit: cover; }
+  .cover .fade {
+    position: absolute; left: 0; top: 0; width: 1000px; height: 300px;
+    background: linear-gradient(180deg, rgba(15,17,21,0.40) 0%, rgba(15,17,21,0) 22%, rgba(15,17,21,0) 40%, rgba(15,17,21,0.55) 62%, rgba(15,17,21,0.92) 84%, #0f1115 97%);
+  }
+  .chips { position: absolute; left: 32px; top: 24px; font-size: 0; white-space: nowrap; }
+  .chip {
+    display: inline-block; height: 26px; line-height: 26px; padding: 0 12px; margin-right: 8px;
+    border-radius: 13px; font-size: 13px; font-weight: 800; letter-spacing: .6px; vertical-align: middle;
+    background: rgba(10,12,16,0.62); color: #fff;
+  }
+  .mods { position: absolute; right: 28px; top: 22px; white-space: nowrap; font-size: 0; }
+  .mods img { height: 30px; margin-left: 6px; vertical-align: middle; }
+  .mods .txt { display: inline-block; height: 30px; line-height: 30px; padding: 0 12px; margin-left: 6px;
+    border-radius: 15px; background: rgba(10,12,16,0.62); font-size: 14px; font-weight: 700; vertical-align: middle; }
+
+  .titlebox { position: absolute; left: 32px; bottom: 18px; width: 936px; }
+  .title { font-size: 38px; line-height: 1.12; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { margin-top: 4px; font-size: 18px; color: rgba(242,244,247,0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub .ver { color: {{ s.version_color }}; font-weight: 700; }
+  .sub .dot { color: rgba(242,244,247,0.35); margin: 0 8px; }
+
+  /* ================= PP HERO ================= */
+  .hero { position: relative; height: 210px; margin: 0 32px; }
+  .pp-label { position: absolute; left: 0; top: 14px; font-size: 14px; letter-spacing: 2px; color: rgba(242,244,247,0.5); }
+  .pp-label b { color: {{ s.accent_light }}; font-weight: 700; letter-spacing: 1px; }
+  .pp { position: absolute; left: -4px; top: 30px; white-space: nowrap; }
+  .pp .int { font-size: 132px; line-height: 1; font-weight: 800; color: #ffffff; letter-spacing: -3px; }
+  .pp .dec { font-size: 52px; font-weight: 800; color: rgba(255,255,255,0.55); }
+  .pp .unit { font-size: 46px; font-weight: 800; color: {{ s.accent_light }}; margin-left: 8px; }
+
+  .fcbar { position: absolute; left: 0; top: 172px; width: 520px; }
+  .track { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.10); overflow: hidden; }
+  .fill { height: 6px; border-radius: 3px; background: {{ s.accent_light }}; }
+  .fcbar .meta { margin-top: 8px; font-size: 14px; color: rgba(242,244,247,0.55); }
+  .fcbar .meta b { color: #fff; }
+
+  .grade { position: absolute; right: 250px; top: 26px; width: 150px; height: 128px; object-fit: contain; }
+  .badge { position: absolute; right: 275px; top: 166px; width: 100px; height: 24px; line-height: 24px; text-align: center;
+    border-radius: 12px; font-size: 12px; font-weight: 800; letter-spacing: 1px; }
+  .badge.fc { background: {{ s.accent_light }}; color: #0f1115; }
+  .badge.fail { background: #e5394f; color: #fff; }
+  .badge.plain { background: rgba(255,255,255,0.10); color: rgba(242,244,247,0.8); }
+
+  .kv { position: absolute; right: 0; width: 220px; }
+  .kv .k { font-size: 13px; letter-spacing: 1.5px; color: rgba(242,244,247,0.5); }
+  .kv .v { margin-top: 2px; font-size: 40px; line-height: 1; font-weight: 800; white-space: nowrap; }
+  .kv .v small { font-size: 18px; font-weight: 400; color: rgba(242,244,247,0.5); }
+  .kv.acc { top: 30px; } .kv.combo { top: 112px; }
+
+  /* ================= PLAYER ================= */
+  .player { position: relative; height: 64px; margin: 6px 32px 0; padding: 0;
+    border-top: 1px solid rgba(255,255,255,0.08); border-bottom: 1px solid rgba(255,255,255,0.08); }
+  .player img { position: absolute; left: 0; top: 12px; width: 40px; height: 40px; border-radius: 10px; object-fit: cover; }
+  .player .name { position: absolute; left: 54px; top: 14px; font-size: 22px; font-weight: 800; }
+  .player .cc { font-size: 12px; font-weight: 700; color: rgba(242,244,247,0.55); margin-left: 6px; letter-spacing: 1px; }
+  .player .right { position: absolute; right: 0; top: 22px; font-size: 15px; color: rgba(242,244,247,0.55); }
+  .player .right b { color: #fff; font-weight: 700; }
+
+  /* ================= DETAIL GRID ================= */
+  .grid { width: 936px; margin: 22px 32px 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+  .grid td { vertical-align: top; }
+  .gap { width: 20px; }
+  .card { height: 164px; padding: 18px 20px; border-radius: 14px; background: #171a20; }
+  .h { font-size: 13px; letter-spacing: 1.5px; color: rgba(242,244,247,0.5); margin-bottom: 14px; }
+
+  .seg { height: 10px; border-radius: 5px; overflow: hidden; font-size: 0; white-space: nowrap; background: rgba(255,255,255,0.06); }
+  .seg span { display: inline-block; height: 10px; }
+  .judges { width: 100%; margin-top: 18px; border-collapse: collapse; table-layout: fixed; }
+  .judges td { padding: 0; }
+  .judges .jl { font-size: 13px; font-weight: 700; }
+  .judges .jv { margin-top: 4px; font-size: 28px; line-height: 1; font-weight: 800; white-space: nowrap; }
+  .judges .jp { margin-top: 4px; font-size: 12px; color: rgba(242,244,247,0.4); }
+
+  .part { position: relative; height: 34px; }
+  .part .pl { position: absolute; left: 0; top: 4px; width: 60px; font-size: 15px; font-weight: 700; }
+  .part .track { position: absolute; left: 66px; top: 11px; width: 220px; }
+  .part .pv { position: absolute; right: 0; top: 3px; font-size: 16px; font-weight: 800; white-space: nowrap; }
+  .part .pv small { font-size: 12px; font-weight: 400; color: rgba(242,244,247,0.4); }
+
+  /* if-fc mini chart */
+  .chart { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 4px; }
+  .chart td { vertical-align: bottom; text-align: center; padding: 0 5px; }
+  .chart .val { font-size: 15px; font-weight: 800; margin-bottom: 6px; white-space: nowrap; }
+  .chart .bar { margin: 0 auto; width: 100%; border-radius: 6px 6px 2px 2px; background: rgba(255,255,255,0.10); }
+  .chart .lab { margin-top: 8px; font-size: 12px; color: rgba(242,244,247,0.45); }
+  .chart td.now .bar { background: {{ s.accent_light }}; }
+  .chart td.now .val { color: {{ s.accent_light }}; }
+  .chart td.now .lab { color: {{ s.accent_light }}; font-weight: 700; }
+
+  /* ================= ATTR STRIP ================= */
+  .attrs { width: 936px; margin: 20px 32px 0; border-collapse: collapse; table-layout: fixed; }
+  .attrs td { text-align: center; padding: 4px 0; border-left: 1px solid rgba(255,255,255,0.08); }
+  .attrs td:first-child { border-left: 0; }
+  .attrs .al { font-size: 12px; letter-spacing: 1.5px; text-transform: uppercase; color: rgba(242,244,247,0.45); }
+  .attrs .av { margin-top: 4px; font-size: 20px; font-weight: 800; }
+  .attrs .ad { font-size: 12px; font-weight: 700; margin-left: 3px; }
+  .up { color: #ff7a9c; } .down { color: #5fd6a8; }
+
+  .foot { margin: 18px 32px 0; font-size: 12px; color: rgba(242,244,247,0.3); letter-spacing: 1px; }
+  .foot .r { float: right; }
+</style>
 </head>
 <body>
-  <main class="page">
-    <section class="hero">
-      {% if score.cover_src %}
-        <img class="hero-cover" src="{{ score.cover_src }}" alt="">
-      {% endif %}
-      <div class="hero-mask"></div>
+<div class="page">
 
-      <div class="hero-info">
-        <div class="tags">
-          <span class="tag" style="background: {{ score.status_color }}; color: {{ score.status_text_color }};">{{ score.status_text }}</span>
-          <span class="tag plain">Recent Play</span>
-        </div>
-        <div class="title">{{ score.title }}</div>
-        <div class="artist">{{ score.artist }}</div>
-        <div class="difficulty">
-          <span class="stars" style="background: {{ score.diff_color }}; color: {{ score.diff_text_color }}; border: 1px solid {{ score.diff_border_color }};">
-            <svg class="star-icon" viewBox="0 0 24 24" fill="{{ score.diff_text_color }}" xmlns="http://www.w3.org/2000/svg"><path d="M12 2.4l2.92 6.08 6.68.92-4.86 4.68 1.18 6.64L12 17.54l-5.92 3.18 1.18-6.64L2.4 9.4l6.68-.92L12 2.4z"/></svg>
-            <span class="star-num">{{ "%.2f"|format(score.stars) }}</span>
-          </span>
-          <span class="version" style="color: {{ score.version_color }};">{{ score.version }}</span>
-        </div>
-        <div class="mapper">mapped by {{ score.creator }}</div>
+  <!-- COVER -->
+  <div class="cover">
+    {% if s.cover_src %}<img class="bg" src="{{ s.cover_src }}">{% endif %}
+    <div class="fade"></div>
+    <div class="chips">
+      <span class="chip" style="background: {{ s.status_color }}; color: {{ s.status_text_color }};">{{ s.status_text }}</span>
+      <span class="chip" style="background: {{ s.diff_color }}; color: {{ s.diff_text_color }};">★ {{ '%.2f' % s.stars }}</span>
+    </div>
+    <div class="mods">
+      {% for m in s.mods %}{% if m.src %}<img src="{{ m.src }}">{% else %}<span class="txt">{{ m.acronym }}</span>{% endif %}{% endfor %}
+    </div>
+    <div class="titlebox">
+      <div class="title">{{ s.title }}</div>
+      <div class="sub">{{ s.artist }}<span class="dot">/</span><span class="ver">{{ s.version }}</span><span class="dot">/</span>mapped by {{ s.creator }}</div>
+    </div>
+  </div>
+
+  <!-- PP HERO -->
+  <div class="hero">
+    <div class="pp-label">PERFORMANCE{% if not s.has_official_pp %} · <b>计算值</b>{% endif %}</div>
+    <div class="pp"><span class="int">{{ s.pp_int }}</span><span class="dec">.{{ s.pp_dec }}</span><span class="unit">pp</span></div>
+    <div class="fcbar">
+      <div class="track"><div class="fill" style="width: {{ '%.1f' % s.fc_percent }}%;"></div></div>
+      <div class="meta">If FC <b>{{ '%.0f' % s.fcpp }}pp</b> · 当前达成 <b>{{ '%.0f' % s.fc_percent }}%</b></div>
+    </div>
+
+    {% if s.grade_src %}<img class="grade" src="{{ s.grade_src }}">{% endif %}
+    {% if s.is_failed %}<div class="badge fail">FAILED {{ '%.0f' % s.completion_percent }}%</div>
+    {% elif s.is_fc %}<div class="badge fc">FULL COMBO</div>
+    {% else %}<div class="badge plain">{{ s.miss }} MISS</div>{% endif %}
+
+    <div class="kv acc"><div class="k">ACCURACY</div><div class="v">{{ '%.2f' % s.accuracy }}<small>%</small></div></div>
+    <div class="kv combo"><div class="k">MAX COMBO</div><div class="v">{{ s.max_combo }}<small> / {{ s.beatmap_max_combo }}x</small></div></div>
+  </div>
+
+  <!-- PLAYER -->
+  <div class="player">
+    {% if s.avatar_src %}<img src="{{ s.avatar_src }}">{% endif %}
+    <div class="name">{{ s.username }}<span class="cc">{{ s.country_code }}</span></div>
+    <div class="right">Score <b>{{ '{:,}'.format(s.total_score) }}</b> · {{ s.play_time }}</div>
+  </div>
+
+  <!-- DETAIL -->
+  <table class="grid"><tr>
+    <td style="width: 290px;">
+      <div class="card">
+        <div class="h">JUDGEMENTS</div>
+        <div class="seg">{% for j in s.judgements %}<span style="width: {{ '%.2f' % j.percent }}%; background: {{ j.color }};"></span>{% endfor %}</div>
+        <table class="judges"><tr>
+          {% for j in s.judgements %}
+          <td style="width: {{ ['36%','26%','19%','19%'][loop.index0] }};"><div class="jl" style="color: {{ j.color }};">{{ j.label }}</div><div class="jv">{{ j.count }}</div><div class="jp">{{ '%.1f' % j.percent }}%</div></td>
+          {% endfor %}
+        </tr></table>
       </div>
-
-      {% if score.grade_src %}
-        <img class="grade" src="{{ score.grade_src }}" alt="">
-      {% else %}
-        <div class="grade-text">{{ score.rank }}</div>
-      {% endif %}
-      {% if score.is_failed %}
-        <div class="fc-badge failed">FAILED · {{ "%.1f"|format(score.completion_percent) }}%</div>
-      {% elif score.is_fc %}
-        <div class="fc-badge">FULL COMBO</div>
-      {% endif %}
-    </section>
-
-    <section class="player">
-      {% if score.avatar_src %}
-        <img class="avatar" src="{{ score.avatar_src }}" alt="">
-      {% else %}
-        <div class="avatar-placeholder"></div>
-      {% endif %}
-      <div class="player-text">
-        <div class="player-name">{{ score.username }}</div>
-        <div class="player-meta">
-          <span class="player-score">Score {{ "{:,}".format(score.total_score) }}</span> · {{ score.play_time }} (UTC+8)
+    </td>
+    <td class="gap"></td>
+    <td style="width: 270px;">
+      <div class="card">
+        <div class="h">PP BREAKDOWN</div>
+        {% for p in s.pp_parts %}
+        <div class="part">
+          <div class="pl">{{ p.label }}</div>
+          <div class="track" style="width: 100px;"><div class="fill" style="width: {{ '%.1f' % p.percent }}%;"></div></div>
+          <div class="pv">{{ '%.0f' % p.value }}<small> / {{ '%.0f' % p.full }}</small></div>
         </div>
-      </div>
-      <div class="mods">
-        {% for mod in score.mods %}
-          <span class="mod">
-            {% if mod.src %}<img src="{{ mod.src }}" alt="">{% else %}<span class="mod-text">{{ mod.acronym }}</span>{% endif %}
-            {% if mod.speed %}<div class="mod-speed">{{ "%.2f"|format(mod.speed) }}x</div>{% endif %}
-          </span>
         {% endfor %}
       </div>
-    </section>
+    </td>
+    <td class="gap"></td>
+    <td>
+      <div class="card">
+        <div class="h">IF FC</div>
+        <table class="chart"><tr>
+          {% for f in s.if_fc %}
+          <td class="{{ 'now' if f.now else '' }}">
+            <div class="val">{{ '%.0f' % f.pp }}</div>
+            <div class="bar" style="height: {{ f.h }}px;"></div>
+            <div class="lab">{{ f.label }}</div>
+          </td>
+          {% endfor %}
+        </tr></table>
+      </div>
+    </td>
+  </tr></table>
 
-    <div class="content">
-      <section class="section">
-        <table class="stats-table">
-          <tr>
-            <td style="width: 450px;">
-              <div class="stat-card pp-hero">
-                <div class="stat-label">{% if score.has_official_pp %}Performance{% else %}Performance (计算){% endif %}</div>
-                <div class="pp-line">
-                  <span class="pp-value">{{ "%.2f"|format(score.pp) }}</span><span class="pp-unit">pp</span>
-                </div>
-                <div class="track"><div class="fill" style="width: {{ score.fc_percent }}%;"></div></div>
-                <div class="stat-sub">达成 <b>{{ "%.0f"|format(score.fc_percent) }}%</b> · If FC <b>{{ "%.0f"|format(score.fcpp) }}pp</b></div>
-              </div>
-            </td>
-            <td class="stats-gap"></td>
-            <td style="width: 229px;">
-              <div class="stat-card">
-                <div class="stat-label">Accuracy</div>
-                <div class="stat-value" style="margin-top: 22px; font-size: 42px;">{{ "%.2f"|format(score.accuracy) }}<span class="unit">%</span></div>
-              </div>
-            </td>
-            <td class="stats-gap"></td>
-            <td style="width: 229px;">
-              <div class="stat-card">
-                <div class="stat-label">Max Combo</div>
-                <div class="stat-value" style="font-size: 36px;">{{ score.max_combo }}<span class="unit">/ {{ score.beatmap_max_combo }}x</span></div>
-                <div class="track"><div class="fill combo" style="width: {{ score.combo_percent }}%;"></div></div>
-                <div class="stat-sub">{% if score.is_fc %}Full Combo{% else %}{{ "%.0f"|format(score.combo_percent) }}% of max{% endif %}</div>
-              </div>
-            </td>
-          </tr>
-        </table>
-      </section>
+  <!-- ATTRS -->
+  <table class="attrs"><tr>
+    {% for a in s.attributes %}
+    <td><div class="al">{{ a.label }}</div><div class="av">{{ a.value }}{% if a.delta %}<span class="ad {{ a.direction }}">{{ a.delta }}</span>{% endif %}</div></td>
+    {% endfor %}
+  </tr></table>
 
-      <section class="section">
-        <table class="split">
-          <tr>
-            <td>
-              <h2 class="section-title">判定</h2>
-              <div class="card judge-card">
-                <table class="judge-grid">
-                  <tr>
-                    {% for j in score.judgements[:2] %}
-                      <td class="judge-tile" style="background: {{ j.bg }}; border-color: {{ j.border }}; border-left-color: {{ j.color }};">
-                        <table class="judge-head">
-                          <tr>
-                            <td class="judge-label" style="color: {{ j.color }};">{{ j.label }}</td>
-                            <td class="judge-pct">{{ "%.2f"|format(j.percent) }}%</td>
-                          </tr>
-                        </table>
-                        <div class="judge-count" style="color: {{ j.color }};">{{ j.count }}</div>
-                      </td>
-                    {% endfor %}
-                  </tr>
-                  <tr>
-                    {% for j in score.judgements[2:] %}
-                      <td class="judge-tile" style="background: {{ j.bg }}; border-color: {{ j.border }}; border-left-color: {{ j.color }};">
-                        <table class="judge-head">
-                          <tr>
-                            <td class="judge-label" style="color: {{ j.color }};">{{ j.label }}</td>
-                            <td class="judge-pct">{{ "%.2f"|format(j.percent) }}%</td>
-                          </tr>
-                        </table>
-                        <div class="judge-count" style="color: {{ j.color }};">{{ j.count }}</div>
-                      </td>
-                    {% endfor %}
-                  </tr>
-                </table>
-              </div>
-            </td>
-            <td class="gap"></td>
-            <td>
-              <h2 class="section-title">PP 构成</h2>
-              <div class="card pp-card">
-                {% for part in score.pp_parts %}
-                  <div class="row">
-                    <span class="row-label">{{ part.label }}</span>
-                    <span class="row-track">{% if part.percent > 0 %}<div class="row-fill" style="width: {{ [part.percent, 2]|max }}%; background-color: #ff5d98;"></div>{% endif %}</span>
-                    <span class="row-value">{{ "%.0f"|format(part.value) }}</span>
-                    <span class="row-sub">/ {{ "%.0f"|format(part.full) }}pp</span>
-                  </div>
-                {% endfor %}
-              </div>
-            </td>
-          </tr>
-        </table>
-      </section>
-
-      <section class="section">
-        <h2 class="section-title">If FC</h2>
-        <table class="iffc">
-          <tr>
-            {% for item in score.if_fc %}
-              <td>
-                <div class="acc">{{ item.label }}</div>
-                <div class="pp">{{ "%.0f"|format(item.pp) }}<span>pp</span></div>
-              </td>
-            {% endfor %}
-            <td class="current">
-              <div class="acc">当前 {{ "%.2f"|format(score.accuracy) }}% FC</div>
-              <div class="pp">{{ "%.0f"|format(score.fcpp) }}<span>pp</span></div>
-            </td>
-          </tr>
-        </table>
-      </section>
-
-      <section class="section">
-        <div class="card" style="padding: 14px 10px;">
-          <table class="attrs">
-            <tr>
-              {% for attr in score.attributes %}
-                <td>
-                  <div class="attr-label">{{ attr.label }}</div>
-                  <div class="attr-value">{{ attr.value }}</div>
-                  {% if attr.delta %}
-                    <div class="attr-delta {{ attr.direction }}">{{ attr.delta }}</div>
-                  {% endif %}
-                </td>
-              {% endfor %}
-            </tr>
-          </table>
-        </div>
-      </section>
-
-      <div class="footer">ATRIbot · Recent Play</div>
-    </div>
-  </main>
+  <div class="foot">ATRIbot · Score Card<span class="r">osu! standard</span></div>
+</div>
 </body>
 </html>
