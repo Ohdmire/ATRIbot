@@ -25,7 +25,7 @@
 - **数据库**：MongoDB（`pymongo`）
 - **定时任务**：APScheduler（`AsyncIOScheduler`）
 - **PP 计算**：`rosu_pp_py`（仓库 `wheels/` 目录内置 `cp312` 预编译 wheel）
-- **渲染引擎**：WeasyPrint + pypdfium2 + Jinja2（HTML/CSS 转图片）、Matplotlib / Seaborn、Pillow、Inkscape
+- **渲染引擎**：WeasyPrint + pypdfium2 + Jinja2（HTML/CSS 转图片）、Matplotlib / Seaborn、Pillow
 - **模型推理 / AI**：`onnxruntime`（谱面分类）、`openai` SDK（对接 DeepSeek 翻译）
 
 ---
@@ -42,12 +42,12 @@ ATRIbot/
 ├── Dockerfile              # 基于 python:3.12-slim-bookworm 的镜像构建文件
 ├── docker-compose.yml      # App + MongoDB 编排配置
 ├── .env.example            # 环境变量示例
-├── assets/                 # 静态资源（HTML 模板、SVG 面板、字体、奖牌/Mod 图标、ONNX 模型）
+├── assets/                 # 静态资源（HTML 模板、字体、奖牌/Mod 图标、ONNX 模型）
 ├── ATRIlib/                # 核心业务库
 │   ├── API/                # 外部 API 客户端（osu! v2、Osekai/Custom、OSUdaily、GitHub、DeepSeek）
 │   ├── Config/             # 环境变量与路径配置
 │   ├── DB/                 # MongoDB 连接封装与聚合管道
-│   ├── DRAW/               # 图片渲染模块（HTML/WeasyPrint、Matplotlib、SVG/Pillow）
+│   ├── DRAW/               # 图片渲染模块（HTML/WeasyPrint、Matplotlib、Pillow）
 │   ├── Manager/            # 用户、绑定、成绩、群组等数据管理器
 │   ├── PP/                 # rosu-pp 计算封装
 │   ├── TASKS/              # 后台任务定义
@@ -93,8 +93,8 @@ docker compose up -d --build
 
 ### 3. 本地运行（Python 3.12）
 
-1. **安装系统依赖**（Linux 需提供 WeasyPrint、Inkscape 与 CJK 字体支持）：
-   参考 [Dockerfile](file:///home/xiaobing/文档/GitHub/ATRIbot/Dockerfile) 安装 `ffmpeg`、`inkscape`、`fonts-noto-cjk`、`libpango-1.0-0`、`libpangoft2-1.0-0`、`libharfbuzz-subset0` 等系统库。
+1. **安装系统依赖**（Linux 需提供 WeasyPrint 与 CJK 字体支持）：
+   参考 [Dockerfile](file:///home/xiaobing/文档/GitHub/ATRIbot/Dockerfile) 安装 `ffmpeg`、`fonts-noto-cjk`、`libpango-1.0-0`、`libpangoft2-1.0-0`、`libharfbuzz-subset0` 等系统库。
 2. **创建虚拟环境并安装依赖**：
    ```bash
    python3.12 -m venv .venv

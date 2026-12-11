@@ -81,7 +81,7 @@ ATRIbot 采用「HTTP 路由层 → 代理编排层 → 核心业务库」的三
 ### 渲染方式
 - **HTML/CSS 渲染**（`html_renderer.py`）：使用 Jinja2 填充 `assets/templates/*.html` 模板，通过 **WeasyPrint** 排版为 PDF 并用 **pypdfium2** 光栅化为图片，用于 `help`、`pr`、`brk`、`medal`、`user_medals`、`yearly`、`yearly_group` 等页面。
 - **图表绘制**：使用 **Matplotlib** + **Seaborn** 绘制分布密度图与统计图表（如 `gpp`、`avgstar`、`tdba`、`activity`）。
-- **SVG / 图像处理**：结合 **Inkscape** 与 **Pillow** 处理传统 SVG 面板与图像合成。
+- **图像处理**：使用 **Pillow** 处理图像合成。
 
 ### 运行时目录
 服务启动时会自动检查并创建以下目录（Docker 部署时 `./data` 与 `./logs` 挂载至宿主机）：

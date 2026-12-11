@@ -1,5 +1,4 @@
 from .Mongodb import db_user,db_bind,db_bp
-from ..DRAW.Draw import result_result_path
 
 
 def get_sim_list_from_db(base_user_id,pp_range):

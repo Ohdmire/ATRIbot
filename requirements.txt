@@ -21,7 +21,6 @@ idna==3.10
 imgkit==1.2.3
 Jinja2==3.1.4
 kiwisolver==1.4.7
-lxml==5.3.0
 matplotlib==3.9.2
 multidict==6.1.0
 numpy==2.1.2

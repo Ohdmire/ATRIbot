@@ -9,7 +9,7 @@ RUN echo "deb https://mirrors.ustc.edu.cn/debian/ bookworm main contrib non-free
     echo "deb https://mirrors.ustc.edu.cn/debian/ bookworm-updates main contrib non-free non-free-firmware" >> /etc/apt/sources.list && \
     echo "deb https://mirrors.ustc.edu.cn/debian-security bookworm-security main contrib non-free non-free-firmware" >> /etc/apt/sources.list
 
-# 安装系统依赖、Inkscape、字体和 WeasyPrint 依赖
+# 安装系统依赖、字体和 WeasyPrint 依赖
 RUN apt-get update && apt-get install -y \
     ffmpeg \
     libx264-dev \
@@ -17,7 +17,6 @@ RUN apt-get update && apt-get install -y \
     libjpeg-dev \
     libpng-dev \
     wget \
-    inkscape \
     fonts-noto-cjk \
     fonts-noto-color-emoji \
     libglib2.0-0 \
