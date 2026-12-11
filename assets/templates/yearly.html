@@ -155,9 +155,9 @@
 
     .stat {
       display: inline-block;
-      width: 226px;
+      width: 304px;
       height: 112px;
-      margin: 0 12px 12px 0;
+      margin: 0 14px 12px 0;
       padding: 16px 18px;
       border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 12px;
@@ -165,7 +165,7 @@
       vertical-align: top;
     }
 
-    .stat:nth-child(4n) {
+    .stat:nth-child(3n) {
       margin-right: 0;
     }
 
@@ -545,6 +545,11 @@
             {% else %}
               <div class="stat-value">-</div>
             {% endif %}
+          </div>
+          <div class="stat">
+            <div class="stat-label">{% if data.client.dominant == "持平" %}客户端占比 · 持平{% else %}主力客户端 · {{ data.client.dominant }}{% endif %}</div>
+            <div class="stat-value">{{ "%.1f"|format(data.client.dominant_percent) }}<span class="unit">%</span></div>
+            <div class="stat-sub">Lazer {{ "{:,}".format(data.client.lazer_count) }} 次 · Stable {{ "{:,}".format(data.client.stable_count) }} 次</div>
           </div>
         </div>
       </section>

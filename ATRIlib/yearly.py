@@ -130,6 +130,29 @@ def _first(facet_list, default=None):
     return facet_list[0] if facet_list else default
 
 
+def _client_ratio_info(lazer_count, stable_count):
+    total = lazer_count + stable_count
+    lazer_percent = (lazer_count / total * 100) if total else 0.0
+    stable_percent = (stable_count / total * 100) if total else 0.0
+    if lazer_count > stable_count:
+        dominant = "Lazer"
+        dominant_percent = lazer_percent
+    elif stable_count > lazer_count:
+        dominant = "Stable"
+        dominant_percent = stable_percent
+    else:
+        dominant = "持平"
+        dominant_percent = 50.0 if total else 0.0
+    return {
+        "lazer_count": lazer_count,
+        "stable_count": stable_count,
+        "lazer_percent": lazer_percent,
+        "stable_percent": stable_percent,
+        "dominant": dominant,
+        "dominant_percent": dominant_percent,
+    }
+
+
 def _iso_to_date(value):
     if not value:
         return None
@@ -218,6 +241,13 @@ async def calculate_user_yearly(userstruct):
     max_month_count = max(months) if months else 0
     busiest_month = months.index(max_month_count) + 1 if max_month_count else None
 
+    lazer_count = summary.get("lazer_count") or 0
+    stable_count = (
+        summary["stable_count"]
+        if "stable_count" in summary
+        else max(0, summary["count"] - lazer_count)
+    )
+
     data = {
         "year": year,
         "user_id": user_id,
@@ -237,6 +267,7 @@ async def calculate_user_yearly(userstruct):
         "total_miss": summary.get("total_miss") or 0,
         "zero_miss": summary.get("zero_miss") or 0,
         "ss_count": summary.get("ss_count") or 0,
+        "client": _client_ratio_info(lazer_count, stable_count),
         "active_day_count": active_day_count,
         "most_active_day": most_active_day,
         "first_date": _iso_to_date(summary.get("first_at")),
@@ -393,6 +424,10 @@ async def calculate_group_yearly(group_id):
         "total_hits": summary.get("total_hits") or 0,
         "zero_miss": summary.get("zero_miss") or 0,
         "ss_count": summary.get("ss_count") or 0,
+        "client_players": _client_ratio_info(
+            summary.get("lazer_players") or 0,
+            summary.get("stable_players") or 0,
+        ),
         "months": months,
         "max_month_count": max_month_count,
         "busiest_month": busiest_month,

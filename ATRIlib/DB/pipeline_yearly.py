@@ -60,6 +60,9 @@ def _base_stages(user_ids, year):
                 "statistics": 1,
                 "ended_at": 1,
                 "created_at": 1,
+                "build_id": 1,
+                "legacy_score_id": 1,
+                "legacy_total_score": 1,
             }
         },
         {
@@ -109,6 +112,17 @@ def _base_stages(user_ids, year):
                         {"$ifNull": ["$statistics.great", {"$ifNull": ["$statistics.count_300", 0]}]},
                         {"$ifNull": ["$statistics.ok", {"$ifNull": ["$statistics.count_100", 0]}]},
                         {"$ifNull": ["$statistics.meh", {"$ifNull": ["$statistics.count_50", 0]}]},
+                    ]
+                },
+                "y_is_lazer": {
+                    "$or": [
+                        {"$gt": ["$build_id", 0]},
+                        {
+                            "$and": [
+                                {"$eq": ["$legacy_total_score", 0]},
+                                {"$eq": [{"$ifNull": ["$legacy_score_id", None]}, None]},
+                            ]
+                        },
                     ]
                 },
             }
@@ -199,6 +213,12 @@ def _user_facet():
                     },
                     "ss_count": {
                         "$sum": {"$cond": [{"$in": ["$rank", ["X", "XH"]]}, 1, 0]}
+                    },
+                    "lazer_count": {
+                        "$sum": {"$cond": ["$y_is_lazer", 1, 0]}
+                    },
+                    "stable_count": {
+                        "$sum": {"$cond": ["$y_is_lazer", 0, 1]}
                     },
                     "first_at": {"$min": {"$ifNull": ["$ended_at", "$created_at"]}},
                     "last_at": {"$max": {"$ifNull": ["$ended_at", "$created_at"]}},
@@ -307,7 +327,9 @@ def get_user_yearly_pass_stats(user_id):
         {"maps": 0, "mods": {"$slice": 8}},
     )
     if doc:
-        return doc
+        summary = doc.get("summary") or []
+        if not summary or "lazer_count" in summary[0]:
+            return doc
     doc = refresh_user_yearly_stats(user_id)
     if doc:
         doc = {**doc, "mods": (doc.get("mods") or [])[:8]}
@@ -391,18 +413,27 @@ def _load_stats(user_ids, year):
 
 def _merge_user_stats(docs):
     count = acc_sum = acc_n = total_hits = zero_miss = ss_count = 0
+    lazer_count = stable_count = lazer_players = stable_players = 0
     months, ranks, mods, hot = {}, {}, {}, {}
     top_pp, top_players = [], []
 
     for doc in docs:
         summary = (doc.get("summary") or [{}])[0]
         user_count = summary.get("count", 0)
+        user_lazer = summary.get("lazer_count") or 0
+        user_stable = (
+            summary["stable_count"]
+            if "stable_count" in summary
+            else max(0, user_count - user_lazer)
+        )
         count += user_count
         acc_sum += summary.get("acc_sum") or 0
         acc_n += summary.get("acc_n") or 0
         total_hits += summary.get("total_hits") or 0
         zero_miss += summary.get("zero_miss") or 0
         ss_count += summary.get("ss_count") or 0
+        lazer_count += user_lazer
+        stable_count += user_stable
 
         for item in doc.get("months") or []:
             if item.get("_id") is not None:
@@ -430,6 +461,10 @@ def _merge_user_stats(docs):
         if user_top:
             top_pp.append(user_top[0])
         if user_count:
+            if user_lazer * 2 > user_count:
+                lazer_players += 1
+            else:
+                stable_players += 1
             top_players.append(
                 {
                     "_id": doc["user_id"],
@@ -458,6 +493,10 @@ def _merge_user_stats(docs):
                 "total_hits": total_hits,
                 "zero_miss": zero_miss,
                 "ss_count": ss_count,
+                "lazer_count": lazer_count,
+                "stable_count": stable_count,
+                "lazer_players": lazer_players,
+                "stable_players": stable_players,
             }
         ],
         "unique_maps": [{"count": len(hot)}],
@@ -484,8 +523,16 @@ def get_group_yearly_pass_stats(user_ids):
     year = _current_year()
     docs = _load_stats(user_ids, year)
 
-    # 预计算表里没有的（新绑定用户等）现算并补进去
-    missing = [uid for uid in user_ids if uid not in docs]
+    # 预计算表里没有的，或缺少客户端统计的旧文档，现算并补进去
+    missing = [
+        uid
+        for uid in user_ids
+        if uid not in docs
+        or (
+            (docs[uid].get("summary") or [])
+            and "lazer_count" not in docs[uid]["summary"][0]
+        )
+    ]
     for user_id in missing:
         raw = _compute_user_yearly_pass_stats(user_id, year)
         if raw is not None:
