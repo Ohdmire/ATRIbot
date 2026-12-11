@@ -21,7 +21,7 @@
   .cover img.bg { position: absolute; left: 0; top: 0; width: 1000px; height: 300px; object-fit: cover; }
   .cover .fade {
     position: absolute; left: 0; top: 0; width: 1000px; height: 300px;
-    background: linear-gradient(180deg, rgba(15,17,21,0.40) 0%, rgba(15,17,21,0) 22%, rgba(15,17,21,0) 40%, rgba(15,17,21,0.55) 62%, rgba(15,17,21,0.92) 84%, #0f1115 97%);
+    background: linear-gradient(180deg, rgba(15,17,21,0.40) 0%, rgba(15,17,21,0) 18%, rgba(15,17,21,0.1) 30%, rgba(15,17,21,0.65) 52%, rgba(15,17,21,0.93) 78%, #0f1115 97%);
   }
   .chips { position: absolute; left: 32px; top: 24px; font-size: 0; white-space: nowrap; }
   .chip {
@@ -29,13 +29,21 @@
     border-radius: 13px; font-size: 13px; font-weight: 800; letter-spacing: .6px; vertical-align: middle;
     background: rgba(10,12,16,0.62); color: #fff;
   }
-  .mods { position: absolute; right: 28px; top: 22px; white-space: nowrap; font-size: 0; }
-  .mods img { height: 30px; margin-left: 6px; vertical-align: middle; }
-  .mods .txt { display: inline-block; height: 30px; line-height: 30px; padding: 0 12px; margin-left: 6px;
+  .gradebox { position: absolute; right: 236px; top: 12px; width: 180px; text-align: center; }
+  .gradebox .grade { display: block; margin: 0 auto; width: 150px; height: 104px; object-fit: contain; }
+  .mods { margin-top: 8px; white-space: nowrap; font-size: 0; text-align: center; }
+  .mods img { height: 26px; margin: 0 3px; vertical-align: middle; }
+  .mods .txt { display: inline-block; height: 26px; line-height: 26px; padding: 0 10px; margin: 0 3px;
     border-radius: 15px; background: rgba(10,12,16,0.62); font-size: 14px; font-weight: 700; vertical-align: middle; }
 
   .titlebox { position: absolute; left: 32px; bottom: 18px; width: 936px; }
   .title { font-size: 38px; line-height: 1.12; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .diffline { margin-top: 10px; white-space: nowrap; overflow: hidden; }
+  .stars { display: inline-block; height: 38px; line-height: 38px; padding: 0 16px; border-radius: 19px;
+    font-size: 24px; font-weight: 800; vertical-align: middle; }
+  .stars .ic { font-size: 18px; margin-right: 6px; vertical-align: 2px; }
+  .diffline .ver { margin-left: 12px; font-size: 24px; font-weight: 800; color: {{ s.version_color }}; vertical-align: middle; }
+  .diffline .mapper { margin-left: 12px; font-size: 16px; color: rgba(242,244,247,0.6); vertical-align: middle; }
   .sub { margin-top: 4px; font-size: 18px; color: rgba(242,244,247,0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sub .ver { color: {{ s.version_color }}; font-weight: 700; }
   .sub .dot { color: rgba(242,244,247,0.35); margin: 0 8px; }
@@ -55,8 +63,7 @@
   .fcbar .meta { margin-top: 8px; font-size: 14px; color: rgba(242,244,247,0.55); }
   .fcbar .meta b { color: #fff; }
 
-  .grade { position: absolute; right: 250px; top: 26px; width: 150px; height: 128px; object-fit: contain; }
-  .badge { position: absolute; right: 275px; top: 166px; width: 100px; height: 24px; line-height: 24px; text-align: center;
+  .badge { display: inline-block; margin-top: 10px; padding: 0 14px; height: 24px; line-height: 24px; text-align: center;
     border-radius: 12px; font-size: 12px; font-weight: 800; letter-spacing: 1px; }
   .badge.fc { background: {{ s.accent_light }}; color: #0f1115; }
   .badge.fail { background: #e5394f; color: #fff; }
@@ -130,14 +137,15 @@
     <div class="fade"></div>
     <div class="chips">
       <span class="chip" style="background: {{ s.status_color }}; color: {{ s.status_text_color }};">{{ s.status_text }}</span>
-      <span class="chip" style="background: {{ s.diff_color }}; color: {{ s.diff_text_color }};">★ {{ '%.2f' % s.stars }}</span>
-    </div>
-    <div class="mods">
-      {% for m in s.mods %}{% if m.src %}<img src="{{ m.src }}">{% else %}<span class="txt">{{ m.acronym }}</span>{% endif %}{% endfor %}
     </div>
     <div class="titlebox">
       <div class="title">{{ s.title }}</div>
-      <div class="sub">{{ s.artist }}<span class="dot">/</span><span class="ver">{{ s.version }}</span><span class="dot">/</span>mapped by {{ s.creator }}</div>
+      <div class="sub">{{ s.artist }}</div>
+      <div class="diffline">
+        <span class="stars" style="background: {{ s.diff_color }}; color: {{ s.diff_text_color }};"><span class="ic">★</span>{{ '%.2f' % s.stars }}</span>
+        <span class="ver">{{ s.version }}</span>
+        <span class="mapper">mapped by {{ s.creator }}</span>
+      </div>
     </div>
   </div>
 
@@ -150,10 +158,13 @@
       <div class="meta">If FC <b>{{ '%.0f' % s.fcpp }}pp</b> · 当前达成 <b>{{ '%.0f' % s.fc_percent }}%</b></div>
     </div>
 
-    {% if s.grade_src %}<img class="grade" src="{{ s.grade_src }}">{% endif %}
-    {% if s.is_failed %}<div class="badge fail">FAILED {{ '%.0f' % s.completion_percent }}%</div>
-    {% elif s.is_fc %}<div class="badge fc">FULL COMBO</div>
-    {% else %}<div class="badge plain">{{ s.miss }} MISS</div>{% endif %}
+    <div class="gradebox">
+      {% if s.grade_src %}<img class="grade" src="{{ s.grade_src }}">{% endif %}
+      {% if s.mods %}<div class="mods">{% for m in s.mods %}{% if m.src %}<img src="{{ m.src }}">{% else %}<span class="txt">{{ m.acronym }}</span>{% endif %}{% endfor %}</div>{% endif %}
+      {% if s.is_failed %}<div class="badge fail">FAILED {{ '%.0f' % s.completion_percent }}%</div>
+      {% elif s.is_fc %}<div class="badge fc">FULL COMBO</div>
+      {% else %}<div class="badge plain">{{ s.miss }} MISS</div>{% endif %}
+    </div>
 
     <div class="kv acc"><div class="k">ACCURACY</div><div class="v">{{ '%.2f' % s.accuracy }}<small>%</small></div></div>
     <div class="kv combo"><div class="k">MAX COMBO</div><div class="v">{{ s.max_combo }}<small> / {{ s.beatmap_max_combo }}x</small></div></div>
