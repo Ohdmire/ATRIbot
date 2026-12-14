@@ -19,7 +19,7 @@
 
     body {
       margin: 0;
-      font-family: Torus, "DejaVu Sans", sans-serif;
+      font-family: Torus, "Noto Sans CJK SC", "Noto Sans CJK JP", "DejaVu Sans", sans-serif;
       color: #f8edf7;
       background: #160714;
     }
@@ -56,7 +56,7 @@
     .medal {
       display: inline-block;
       width: 176px;
-      min-height: 214px;
+      min-height: 232px;
       margin: 0 12px 14px 0;
       padding: 14px 12px 12px;
       border: 1px solid rgba(255, 255, 255, 0.08);
@@ -94,10 +94,22 @@
       font-size: 20px;
     }
 
+    .names {
+      min-height: 58px;
+    }
+
     .name {
-      min-height: 42px;
-      font-size: 15px;
+      font-size: 14px;
       line-height: 1.25;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+
+    .name-zh {
+      margin-top: 3px;
+      font-size: 13px;
+      line-height: 1.25;
+      color: rgba(255, 247, 255, 0.72);
       overflow-wrap: anywhere;
     }
 
@@ -131,8 +143,15 @@
               <div class="placeholder">{{ medal.id }}</div>
             {% endif %}
           </div>
-          {% if medal.name %}
-            <div class="name">{{ medal.name }}</div>
+          {% if medal.name or medal.name_zh %}
+            <div class="names">
+              {% if medal.name %}
+                <div class="name">{{ medal.name }}</div>
+              {% endif %}
+              {% if medal.name_zh %}
+                <div class="name-zh">{{ medal.name_zh }}</div>
+              {% endif %}
+            </div>
           {% endif %}
           <div class="id">ID {{ medal.id }}</div>
           {% if medal.achieved_at %}

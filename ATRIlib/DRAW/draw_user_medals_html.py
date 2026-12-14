@@ -34,6 +34,7 @@ async def draw_user_medals_html(userstruct, medals, output_path=None):
         {
             "id": medal["id"],
             "name": medal.get("name"),
+            "name_zh": medal.get("name_zh"),
             "achieved_at": medal.get("achieved_at"),
             "icon_src": _icon_src(medal["id"]),
         }

@@ -181,10 +181,15 @@ async def calculate_medal_pr(user_id):
                     link = f"{OSEKAI_MEDAL_ASSET_BASE_URL}/{link}"
                 missing_downloads.append(link)
                 missing_ids.append(medal_id)
+        name = _plain_text(medal.get("Name")) if medal else None
+        name_zh = _plain_text(medal.get("Name_ZH")) if medal else None
+        if name_zh == name:
+            name_zh = None
         medals.append(
             {
                 "id": medal_id,
-                "name": medal.get("Name") if medal else None,
+                "name": name,
+                "name_zh": name_zh,
                 "achieved_at": datetime.fromisoformat(
                     str(item["achieved_at"]).replace("Z", "+00:00")
                 )
