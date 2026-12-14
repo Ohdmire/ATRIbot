@@ -7,6 +7,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from ATRIlib.Config import path_config
 from ATRIlib.DRAW.html_renderer import render_html_to_png
+from ATRIlib.DRAW.html_theme import torus_font_faces
 
 MEDAL_WIDTH = 966
 PROJECT_ROOT = path_config.medal_html_template_file_path.resolve().parents[2]
@@ -353,6 +354,7 @@ def draw_medal_html(medal, output_path=None):
     html_content = template.render(
         medal=medal,
         font_src=FONT_PATH.as_uri(),
+        font_faces=torus_font_faces(FONT_PATH.parent),
     )
 
     return render_html_to_png(

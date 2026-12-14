@@ -4,6 +4,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from ATRIlib.Config import path_config
 from ATRIlib.DRAW.html_renderer import render_html_to_png
+from ATRIlib.DRAW.html_theme import torus_font_faces
 
 
 USER_MEDALS_WIDTH = 1000
@@ -44,6 +45,7 @@ async def draw_user_medals_html(userstruct, medals, output_path=None):
         username=userstruct.get("username", userstruct["id"]),
         medals=view_medals,
         font_src=FONT_PATH.as_uri(),
+        font_faces=torus_font_faces(FONT_PATH.parent),
     )
     return render_html_to_png(
         html_content,

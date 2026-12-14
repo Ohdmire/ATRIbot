@@ -4,6 +4,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from ATRIlib.Config import path_config
 from ATRIlib.DRAW.html_renderer import render_html_to_jpeg
+from ATRIlib.DRAW.html_theme import torus_font_faces
 
 
 YEARLY_WIDTH = 1000
@@ -97,6 +98,7 @@ def draw_yearly_html(data, output_path=None):
         mods=mods,
         top_pp=top_pp,
         font_src=FONT_PATH.as_uri(),
+        font_faces=torus_font_faces(FONT_PATH.parent),
     )
 
     return render_html_to_jpeg(
@@ -132,6 +134,7 @@ def draw_yearly_group_html(data, output_path=None):
         top_pp=top_pp,
         top_players=top_players,
         font_src=FONT_PATH.as_uri(),
+        font_faces=torus_font_faces(FONT_PATH.parent),
     )
 
     return render_html_to_jpeg(

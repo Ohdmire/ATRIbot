@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <style>
-  @font-face { font-family: Torus; src: url("{{ font_src }}"); }
+  {% if font_faces %}{% for f in font_faces %}@font-face { font-family: Torus; font-weight: {{ f.weight }}; src: url("{{ f.src }}"); }
+  {% endfor %}{% else %}@font-face { font-family: Torus; src: url("{{ font_src }}"); }{% endif %}
   * { box-sizing: border-box; }
   body {
     margin: 0;
@@ -38,12 +39,21 @@
 
   .titlebox { position: absolute; left: 32px; bottom: 18px; width: 936px; }
   .title { font-size: 38px; line-height: 1.12; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .diffline { margin-top: 10px; white-space: nowrap; overflow: hidden; }
+  .diffline { margin-top: 10px; padding-right: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .stars { display: inline-block; height: 38px; line-height: 38px; padding: 0 16px; border-radius: 19px;
     font-size: 24px; font-weight: 800; vertical-align: middle; }
   .stars .ic { font-size: 18px; margin-right: 6px; vertical-align: 2px; }
   .diffline .ver { margin-left: 12px; font-size: 24px; font-weight: 800; color: {{ s.version_color }}; vertical-align: middle; }
   .diffline .mapper { margin-left: 12px; font-size: 16px; color: rgba(242,244,247,0.6); vertical-align: middle; }
+  .client-tag {
+    position: absolute; right: 32px; bottom: 23px;
+    height: 28px; line-height: 26px; padding: 0 14px; border-radius: 14px;
+    font-size: 13px; font-weight: 800; letter-spacing: .8px;
+    background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.18); color: rgba(242,244,247,0.85);
+  }
+  .client-tag.lazer {
+    background: rgba(92,200,255,0.14); border-color: rgba(92,200,255,0.34); color: rgba(152,226,255,0.92);
+  }
   .sub { margin-top: 4px; font-size: 18px; color: rgba(242,244,247,0.72); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sub .ver { color: {{ s.version_color }}; font-weight: 700; }
   .sub .dot { color: rgba(242,244,247,0.35); margin: 0 8px; }
@@ -67,7 +77,7 @@
     border-radius: 12px; font-size: 12px; font-weight: 800; letter-spacing: 1px; }
   .badge.fc { background: {{ s.accent_light }}; color: #0f1115; }
   .badge.fail { background: #e5394f; color: #fff; }
-  .badge.plain { background: rgba(255,255,255,0.10); color: rgba(242,244,247,0.8); }
+  .badge.miss { background: rgba(255, 85, 102, 0.18); color: #ff5566; border: 1px solid rgba(255, 85, 102, 0.45); line-height: 22px; }
 
   .kv { position: absolute; right: 0; width: 220px; }
   .kv .k { font-size: 13px; letter-spacing: 1.5px; color: rgba(242,244,247,0.5); }
@@ -147,6 +157,7 @@
         <span class="mapper">mapped by {{ s.creator }}</span>
       </div>
     </div>
+    <div class="client-tag{% if s.is_lazer %} lazer{% endif %}">{{ s.client_name }}</div>
   </div>
 
   <!-- PP HERO -->
@@ -163,7 +174,7 @@
       {% if s.mods %}<div class="mods">{% for m in s.mods %}{% if m.src %}<img src="{{ m.src }}">{% else %}<span class="txt">{{ m.acronym }}</span>{% endif %}{% endfor %}</div>{% endif %}
       {% if s.is_failed %}<div class="badge fail">FAILED {{ '%.0f' % s.completion_percent }}%</div>
       {% elif s.is_fc %}<div class="badge fc">FULL COMBO</div>
-      {% else %}<div class="badge plain">{{ s.miss }} MISS</div>{% endif %}
+      {% else %}<div class="badge miss">{{ s.miss }} MISS</div>{% endif %}
     </div>
 
     <div class="kv acc"><div class="k">ACCURACY</div><div class="v">{{ '%.2f' % s.accuracy }}<small>%</small></div></div>

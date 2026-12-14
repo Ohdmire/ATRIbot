@@ -5,7 +5,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from ATRIlib.Config import path_config
 from ATRIlib.DRAW.html_renderer import render_html_to_jpeg
-from ATRIlib.DRAW.html_theme import accent_from_cover
+from ATRIlib.DRAW.html_theme import accent_from_cover, torus_font_faces
+from ATRIlib.PP.Rosu import is_lazer_score
 from ATRIlib.TOOLS import Download
 from ATRIlib.TOOLS.CommonTools import calc_diff_color
 
@@ -190,6 +191,8 @@ async def draw_pr_html(data, ppresult, output_path=None):
     mods = []
     for mod in data.get("mods") or []:
         acronym = mod["acronym"] if isinstance(mod, dict) else mod
+        if str(acronym).upper() == "CL":
+            continue
         speed = (mod.get("settings") or {}).get("speed_change") if isinstance(mod, dict) else None
         mods.append(
             {
@@ -241,10 +244,13 @@ async def draw_pr_html(data, ppresult, output_path=None):
     accent, accent_light = accent_from_cover(cover_file)
     pp_value = float(pp or 0)
     pp_text = f"{pp_value:.2f}"
+    is_lazer = is_lazer_score(data)
 
     view = {
         "accent": accent,
         "accent_light": accent_light,
+        "is_lazer": is_lazer,
+        "client_name": "Lazer" if is_lazer else "Stable",
         "pp_int": pp_text.split(".")[0],
         "pp_dec": pp_text.split(".")[1],
         "miss": statistics.get("miss", 0),
@@ -290,7 +296,11 @@ async def draw_pr_html(data, ppresult, output_path=None):
     }
 
     template = env.get_template(path_config.pr_html_template_file_path.name)
-    html_content = template.render(s=view, font_src=FONT_PATH.as_uri())
+    html_content = template.render(
+        s=view,
+        font_src=FONT_PATH.as_uri(),
+        font_faces=torus_font_faces(FONT_PATH.parent),
+    )
 
     if output_path is None:
         output_path = path_config.score_result_path / f"{user['id']}-pr.jpg"

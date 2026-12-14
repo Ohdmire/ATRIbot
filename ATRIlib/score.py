@@ -3,7 +3,11 @@ from ATRIlib.API.PPYapiv2 import (
     get_user_recent_info,
     get_user_scores_info,
 )
-from ATRIlib.PP.Rosu import fetch_beatmap_file_async_one,calculate_pp_if_all
+from ATRIlib.PP.Rosu import (
+    calculate_pp_if_all,
+    fetch_beatmap_file_async_one,
+    is_lazer_score,
+)
 from ATRIlib.DRAW.draw_pr_html import draw_pr_html
 from ATRIlib.Manager.ScoreManager import update_score_many
 
@@ -19,7 +23,11 @@ async def _draw_score_data(data):
         data["statistics"]["miss"] = 0
 
     is_temp = data["beatmap"]["status"] not in ("ranked", "loved")
-    await fetch_beatmap_file_async_one(data["beatmap"]["id"], Temp=is_temp)
+    await fetch_beatmap_file_async_one(
+        data["beatmap"]["id"],
+        Temp=is_temp,
+        checksum=data["beatmap"].get("checksum"),
+    )
 
     is_failed = data.get("passed") is False or data.get("rank") == "F"
     passed_objects = None
@@ -37,6 +45,7 @@ async def _draw_score_data(data):
         Temp=is_temp,
         statistics=data["statistics"],
         passed_objects=passed_objects,
+        lazer=is_lazer_score(data),
     )
 
     return await draw_pr_html(data, ppresult)

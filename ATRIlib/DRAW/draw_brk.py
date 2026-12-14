@@ -6,7 +6,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from ATRIlib.Config import path_config
 from ATRIlib.DRAW.draw_pr_html import RANK_STATUS, _is_dark_hex, _fmt_num
 from ATRIlib.DRAW.html_renderer import render_html_to_jpeg
-from ATRIlib.DRAW.html_theme import accent_from_cover
+from ATRIlib.DRAW.html_theme import accent_from_cover, torus_font_faces
 from ATRIlib.TOOLS import Download
 from ATRIlib.TOOLS.CommonTools import calc_diff_color
 from ATRIlib.TOOLS.osu_mod_multiplier import mod_multiplier
@@ -207,6 +207,7 @@ async def draw_beatmap_rank_screen(player, other_players, beatmap_info, mods_lis
         total=len(all_rows),
         hidden=max(0, len(all_rows) - len(rows)),
         font_src=FONT_PATH.as_uri(),
+        font_faces=torus_font_faces(FONT_PATH.parent),
     )
 
     return render_html_to_jpeg(

@@ -4,6 +4,30 @@ from pathlib import Path
 from PIL import Image
 
 DEFAULT_ACCENT = ("#7a4fb0", "#c9a6ff")
+TORUS_FONT_WEIGHTS = (
+    (100, "Torus-Thin.otf"),
+    (300, "Torus-Light.otf"),
+    (400, "Torus-Regular.otf"),
+    (600, "Torus-SemiBold.otf"),
+    (700, "Torus-Bold.otf"),
+    (800, "Torus-Bold.otf"),
+    (900, "Torus-Heavy.otf"),
+)
+
+
+def torus_font_faces(font_dir):
+    """返回 Torus 各字重对应的 @font-face 描述列表，缺省回退到 Torus-Regular.ttf。"""
+    base = Path(font_dir).resolve()
+    faces = []
+    for weight, filename in TORUS_FONT_WEIGHTS:
+        path = base / filename
+        if path.exists():
+            faces.append({"weight": weight, "src": path.as_uri()})
+    if not faces:
+        fallback = base / "Torus-Regular.ttf"
+        if fallback.exists():
+            faces.append({"weight": 400, "src": fallback.as_uri()})
+    return faces
 
 
 def _to_hex(rgb):

@@ -3,10 +3,15 @@
 <head>
   <meta charset="utf-8">
   <style>
-    @font-face {
+    {% if font_faces %}{% for f in font_faces %}@font-face {
+      font-family: Torus;
+      font-weight: {{ f.weight }};
+      src: url("{{ f.src }}");
+    }
+    {% endfor %}{% else %}@font-face {
       font-family: Torus;
       src: url("{{ font_src }}");
-    }
+    }{% endif %}
 
     * {
       box-sizing: border-box;

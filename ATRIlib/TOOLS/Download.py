@@ -1,5 +1,6 @@
 import aiohttp
 import asyncio
+import hashlib
 from PIL import Image
 from io import BytesIO
 import logging
@@ -263,13 +264,16 @@ async def download_medal_async(medal_urls, medal_ids):
 
 
 # 获取单个谱面(ranked or unranked)
-async def fetch_beatmap_file_async_one(beatmap_id, Temp=True):
+async def fetch_beatmap_file_async_one(beatmap_id, Temp=True, checksum=None):
     if Temp:
         filepath = beatmaps_path_tmp / f'{beatmap_id}.osu'
     else:
         filepath = beatmaps_path / f'{beatmap_id}.osu'
     if filepath.exists() and filepath.stat().st_size > 0:
-        return
+        if not (Temp and checksum):
+            return
+        if hashlib.md5(filepath.read_bytes()).hexdigest() == checksum:
+            return
     await download_osu_async([beatmap_id], Temp=Temp)
 
 

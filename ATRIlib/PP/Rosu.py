@@ -46,6 +46,17 @@ def _has_classic_mod(mods):
     return False
 
 
+def is_lazer_score(data):
+    """Determine whether an osu! API v2 score was played on osu!lazer."""
+    if (data.get("build_id") or 0) > 0:
+        return True
+    if data.get("legacy_score_id") is not None:
+        return False
+    if (data.get("legacy_total_score") or 0) > 0:
+        return False
+    return not _has_classic_mod(data.get("mods"))
+
+
 # 计算单条成绩的当前pp与if_fc pp（供choke等批量场景使用，仅计算一次难度）
 async def calculate_if_fc_pp(
     beatmap_id,
@@ -127,7 +138,14 @@ async def calculate_if_fc_pp(
 
 # 计算pp(ranked or unranked)
 async def calculate_pp_if_all(
-    beatmap_id, mods, acc, combo, Temp=True, statistics=None, passed_objects=None
+    beatmap_id,
+    mods,
+    acc,
+    combo,
+    Temp=True,
+    statistics=None,
+    passed_objects=None,
+    lazer=None,
 ):
 
     result = {}
@@ -139,15 +157,47 @@ async def calculate_pp_if_all(
     else:
         file_path = beatmaps_path / f'{beatmap_id}.osu'
 
-    beatmap = rosu.Beatmap(path=str(file_path))
-    diff_attrs = rosu.Difficulty(mods=mods).calculate(beatmap)
+    if not file_path.exists() or file_path.stat().st_size == 0:
+        raise FileNotFoundError(f"Beatmap file missing or empty: {file_path}")
 
-    perf = rosu.Performance(mods=mods)
+    beatmap = rosu.Beatmap(path=str(file_path))
+
+    if lazer is None:
+        lazer = not _has_classic_mod(mods)
+
+    diff_attrs = rosu.Difficulty(mods=mods, lazer=lazer).calculate(beatmap)
+
+    stats = statistics or {}
+    great = stats.get("great") or 0
+    ok = stats.get("ok") or 0
+    meh = stats.get("meh") or 0
+    miss = stats.get("miss") or 0
+    total_judged = great + ok + meh + miss
+    map_total_objects = (
+        (diff_attrs.n_circles or 0)
+        + (diff_attrs.n_sliders or 0)
+        + (diff_attrs.n_spinners or 0)
+    )
+    has_complete_stats = (
+        statistics is not None and total_judged == map_total_objects and total_judged > 0
+    )
+
+    perf = rosu.Performance(mods=mods, lazer=lazer)
 
     perf.set_combo(None)
-    perf.set_accuracy(acc)
+    perf.set_misses(0)
+    if has_complete_stats:
+        perf.set_n300(great + miss)
+        perf.set_n100(ok)
+        perf.set_n50(meh)
+    else:
+        perf.set_accuracy(acc)
     attrs = perf.calculate(diff_attrs)
     result['fcpp'] = attrs.pp
+
+    perf.set_n300(None)
+    perf.set_n100(None)
+    perf.set_n50(None)
 
     perf.set_accuracy(95)
     attrs = perf.calculate(diff_attrs)
@@ -195,6 +245,11 @@ async def calculate_pp_if_all(
             perf.set_n100(statistics.get('ok', 0))
             perf.set_n50(statistics.get('meh', 0))
             perf.set_misses(statistics.get('miss', 0))
+            if lazer:
+                if statistics.get("large_tick_hit") is not None:
+                    perf.set_large_tick_hits(statistics["large_tick_hit"])
+                if statistics.get("slider_tail_hit") is not None:
+                    perf.set_slider_end_hits(statistics["slider_tail_hit"])
         if passed_objects is not None:
             perf.set_passed_objects(passed_objects)
             attrs = perf.calculate(beatmap)
