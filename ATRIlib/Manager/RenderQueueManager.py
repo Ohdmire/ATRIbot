@@ -11,6 +11,7 @@ from ATRIlib.DB.Mongodb import (
     BEIJING_TZ,
     beijing_today_str,
     db_bind,
+    db_bp,
     db_cn1000,
     db_render_done,
     db_render_pending,
@@ -862,6 +863,116 @@ async def lookup_score_for_render(score_id: int) -> tuple[Optional[dict], str]:
     doc = build_render_task_doc(raw_score, pool_source="manual", is_verified=False)
     doc.pop("_id", None)
     return doc, "osu_api"
+
+
+async def rescan_cached_bp1_for_watermark(watermark_date: Optional[str] = None) -> dict:
+    """
+    回扫 MongoDB db_bp 中已缓存的 BP1（不重新拉取全量玩家列表），
+    把日期 >= watermark_date 且符合资格、尚未入队的成绩补入 render_pending 或 render_skip。
+    """
+    wm = get_watermark()
+    target_date = _validate_date_str(watermark_date or wm.get("watermark_date") or beijing_today_str())
+
+    cn_docs = list(db_cn1000.collection.find({"active": True}, {"user_id": 1}))
+    vb_docs = list(db_bind.collection.find({"verify": True}, {"user_id": 1}))
+    candidate_ids = list(
+        dict.fromkeys(
+            [int(d["user_id"]) for d in cn_docs if d.get("user_id")]
+            + [int(d["user_id"]) for d in vb_docs if d.get("user_id")]
+        )
+    )
+    if not candidate_ids:
+        return {
+            "watermark_date": target_date,
+            "checked_users": 0,
+            "matched_bp1": 0,
+            "enqueued": 0,
+            "skipped_no_replay": 0,
+            "duplicates": 0,
+            "errors": 0,
+        }
+
+    checked_users = 0
+    matched_bp1 = 0
+    enqueued = 0
+    skipped_no_replay = 0
+    duplicates = 0
+    errors = 0
+
+    cursor = db_bp.collection.find(
+        {"id": {"$in": candidate_ids}},
+        {"id": 1, "bps": 1, "bps_createdate": 1},
+    )
+    for bp_doc in cursor:
+        checked_users += 1
+        uid = int(bp_doc.get("id") or 0)
+        bps = bp_doc.get("bps") or []
+        dates = bp_doc.get("bps_createdate") or []
+        if not uid or not bps or not dates:
+            continue
+        score_id = int(bps[0])
+        ended_at = dates[0]
+        if not is_score_at_or_after_watermark(ended_at, target_date):
+            continue
+        matched_bp1 += 1
+
+        elig = check_user_eligibility(uid)
+        if not elig.get("eligible"):
+            continue
+
+        if score_exists_anywhere(score_id) is not None:
+            duplicates += 1
+            continue
+
+        try:
+            task, _src = await lookup_score_for_render(score_id)
+            if not task:
+                errors += 1
+                continue
+            now_iso = utc_now_iso()
+            task_doc = {
+                **task,
+                "_id": score_id,
+                "score_id": score_id,
+                "pool_source": elig["pool_source"],
+                "is_verified": bool(elig["is_verified"]),
+                "priority": 2 if elig["is_verified"] else 1,
+                "has_replay": bool(task.get("has_replay", False)),
+                "attempts": 0,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            }
+            if not task_doc["has_replay"]:
+                skip_doc = {
+                    **task_doc,
+                    "skip_reason": "no_replay",
+                    "error_detail": "score has_replay=false",
+                }
+                try:
+                    db_render_skip.collection.insert_one(skip_doc)
+                    skipped_no_replay += 1
+                except DuplicateKeyError:
+                    duplicates += 1
+            else:
+                try:
+                    db_render_pending.collection.insert_one(task_doc)
+                    enqueued += 1
+                    notify_studios_wake(score_id)
+                except DuplicateKeyError:
+                    duplicates += 1
+        except Exception as exc:
+            logger.warning("rescan_cached_bp1_for_watermark score=%s failed: %s", score_id, exc)
+            errors += 1
+
+    return {
+        "watermark_date": target_date,
+        "checked_users": checked_users,
+        "matched_bp1": matched_bp1,
+        "enqueued": enqueued,
+        "skipped_no_replay": skipped_no_replay,
+        "duplicates": duplicates,
+        "errors": errors,
+    }
 
 
 def get_render_queue_status(limit: int = 20) -> dict:

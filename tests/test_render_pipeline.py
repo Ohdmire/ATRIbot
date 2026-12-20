@@ -262,6 +262,7 @@ class TestRenderPipeline(unittest.TestCase):
             patch.object(rq_mod, "db_render_done", self.db_done),
             patch.object(rq_mod, "db_render_skip", self.db_skip),
             patch.object(rq_mod, "db_render_watermark", self.db_watermark),
+            patch.object(rq_mod, "db_bp", self.db_bp),
             patch.object(rq_mod, "db_score", self.db_score),
             patch.object(um_mod, "db_bp", self.db_bp),
             patch.object(um_mod, "db_score", self.db_score),
@@ -774,6 +775,61 @@ class TestRenderPipeline(unittest.TestCase):
             doc4, src4 = asyncio.run(rq_mod.lookup_score_for_render(999999))
             self.assertIsNone(doc4)
             self.assertEqual(src4, "not_found")
+
+    def test_rescan_cached_bp1_for_watermark(self):
+        import sys as _sys
+        import types as _types
+        from unittest.mock import AsyncMock
+        import ATRIlib.Manager.RenderQueueManager as rq_mod
+
+        rq_mod.update_watermark({"watermark_date": "2026-12-20", "cn1000_pp": 6000.0})
+        self.db_cn1000.collection.insert_one({"user_id": 101, "username": "P1", "active": True, "pp": 8000.0})
+        self.db_cn1000.collection.insert_one({"user_id": 102, "username": "P2", "active": True, "pp": 7500.0})
+        self.db_cn1000.collection.insert_one({"user_id": 103, "username": "P3", "active": True, "pp": 7000.0})
+        self.db_user.collection.insert_one({"id": 101, "username": "P1"})
+        self.db_user.collection.insert_one({"id": 102, "username": "P2"})
+        self.db_user.collection.insert_one({"id": 103, "username": "P3"})
+
+        # P1: replay=True on 2026-12-19 -> enqueue
+        # P2: replay=False on 2026-12-19 -> skip
+        # P3: replay=True on 2026-12-20 but already in render_skip -> duplicate
+        self.db_bp.collection.insert_one({"id": 101, "bps": [90001], "bps_createdate": ["2026-12-19T12:00:00Z"]})
+        self.db_bp.collection.insert_one({"id": 102, "bps": [90002], "bps_createdate": ["2026-12-19T13:00:00Z"]})
+        self.db_bp.collection.insert_one({"id": 103, "bps": [90003], "bps_createdate": ["2026-12-20T01:00:00Z"]})
+        self.db_skip.collection.insert_one({"_id": 90003, "score_id": 90003, "skip_reason": "no_replay"})
+
+        self.db_score.collection.insert_one({
+            "id": 90001, "user_id": 101, "beatmap_id": 501, "pp": 500.0, "accuracy": 0.99,
+            "max_combo": 500, "rank": "S", "mods": ["HD"], "statistics": {"great": 200}, "has_replay": True,
+            "ended_at": "2026-12-19T12:00:00Z",
+        })
+        self.db_score.collection.insert_one({
+            "id": 90002, "user_id": 102, "beatmap_id": 501, "pp": 480.0, "accuracy": 0.98,
+            "max_combo": 450, "rank": "S", "mods": [], "statistics": {"great": 190}, "has_replay": False,
+            "ended_at": "2026-12-19T13:00:00Z",
+        })
+        fake_ppy = _types.ModuleType("ATRIlib.API.PPYapiv2")
+        fake_ppy.ScoreNotFound = Exception
+        fake_ppy.get_score_by_id = AsyncMock()
+        fake_ppy.get_user_info_fromid = AsyncMock(return_value={})
+        fake_ppy.get_beatmap_info = AsyncMock(return_value={
+            "id": 501, "beatmapset_id": 601, "version": "Extra", "difficulty_rating": 6.0,
+            "beatmapset": {"id": 601, "title": "Song", "artist": "Art", "creator": "Map"},
+        })
+
+        with patch.dict(_sys.modules, {"ATRIlib.API.PPYapiv2": fake_ppy}), \
+             patch.object(rq_mod, "notify_studios_wake") as mock_wake:
+            scan = asyncio.run(rq_mod.rescan_cached_bp1_for_watermark("2026-12-19"))
+
+        self.assertEqual(scan["watermark_date"], "2026-12-19")
+        self.assertEqual(scan["matched_bp1"], 3)
+        self.assertEqual(scan["enqueued"], 1)
+        self.assertEqual(scan["skipped_no_replay"], 1)
+        self.assertEqual(scan["duplicates"], 1)
+        self.assertEqual(scan["errors"], 0)
+        self.assertIsNotNone(self.db_pending.collection.find_one({"_id": 90001}))
+        self.assertIsNotNone(self.db_skip.collection.find_one({"_id": 90002}))
+        mock_wake.assert_called_once_with(90001)
 
 
 if __name__ == "__main__":

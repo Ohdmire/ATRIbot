@@ -33,6 +33,7 @@ from ATRIlib.Manager.RenderQueueManager import (
     reclaim_expired_render_tasks,
     register_wake_url,
     requeue_task,
+    rescan_cached_bp1_for_watermark,
     skip_render_task,
     update_watermark,
 )
@@ -893,7 +894,22 @@ async def render_watermark_update(body: WatermarkPatchBody):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=f"Invalid watermark value: {e}")
     wm.pop("_id", None)
+    if "watermark_date" in patch:
+        try:
+            wm["scan"] = await rescan_cached_bp1_for_watermark(wm.get("watermark_date"))
+        except Exception as e:
+            logging.warning(f"更新水位线后补扫缓存 BP1 失败: {type(e)} {e}")
+            wm["scan_error"] = str(e)
     return JSONResponse(wm)
+
+
+@app.post("/render/rescan-watermark", dependencies=[Depends(_verify_render_token)])
+async def render_rescan_watermark():
+    try:
+        res = await rescan_cached_bp1_for_watermark()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    return JSONResponse(res)
 
 
 @app.get("/render/score/{score_id}", dependencies=[Depends(_verify_render_token)])
