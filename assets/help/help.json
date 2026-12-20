@@ -684,6 +684,34 @@
       "note": [
         "deepseek友情出演"
       ]
+    },
+    {
+      "command": "verify",
+      "aliases": [],
+      "params": [
+        "/"
+      ],
+      "description": "获取 osu! 官方 OAuth 认证链接",
+      "examples": [
+        "!verify"
+      ],
+      "note": [
+        "需先使用 !getbind 绑定，未绑定时静默无回复"
+      ]
+    },
+    {
+      "command": "cbp",
+      "aliases": [],
+      "params": [
+        "/"
+      ],
+      "description": "手动刷新并检查 BP1 是否满足条件入队渲染",
+      "examples": [
+        "!cbp"
+      ],
+      "note": [
+        "非 CN#1000 需先 !verify 认证且总 PP 高于 CN#1000 门槛"
+      ]
     }
   ]
 }
