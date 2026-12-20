@@ -22,10 +22,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # 定义一个全局信号量
-semaphore = asyncio.Semaphore(100)
+semaphore = asyncio.Semaphore(4)
 
 
-def rate_limited(retries=3, delay=0, backoff=1, semaphore_value=100):
+def rate_limited(retries=4, delay=5, backoff=2, semaphore_value=10):
     """
     Retry decorator with exponential backoff and rate limiting for async functions.
 
@@ -33,7 +33,7 @@ def rate_limited(retries=3, delay=0, backoff=1, semaphore_value=100):
     retries (int): Number of attempts.
     delay (int/float): Initial delay between attempts.
     backoff (int/float): Multiplier to increase the delay for each attempt.
-    semaphore_value (int): The value for the semaphore (default 100).
+    semaphore_value (int): The value for the semaphore (default 10).
     """
 
     def decorator(func):
@@ -81,7 +81,7 @@ async def single_update_user(osuid, record_daily=False):
     return userdata['id']
 
 
-@rate_limited(retries=3, delay=3, backoff=1, semaphore_value=50)  # 这里将信号量值设置为10，您可以根据需要调整
+@rate_limited(retries=4, delay=5, backoff=2, semaphore_value=4)
 async def single_update_user_bps(osuid):
     try:
         bpdata = await get_user_best_all_info(osuid)

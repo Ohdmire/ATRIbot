@@ -20,7 +20,7 @@ token = None
 headers = {'Authorization': f'Bearer {token}','x-api-version':'20240529'}
 
 # 定义一个全局信号量
-semaphore = asyncio.Semaphore(1000)
+semaphore = asyncio.Semaphore(10)
 
 
 class UserNotFound(Exception):
@@ -209,7 +209,7 @@ async def get_most_played_beatmaps(user_id, played_count):
             result = await fetch_most_played(session, url, params)
             if result is not None:
                 results.append(result)
-    
+
     return results
 
 @rate_limited()

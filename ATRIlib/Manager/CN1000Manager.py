@@ -1,18 +1,14 @@
 import asyncio
 import logging
-import os
-import time
 from typing import Awaitable, Callable, Optional
 
 from pymongo import UpdateOne
 
 from ATRIlib.DB.Mongodb import (
-    add_banned_user,
     beijing_day_start_utc,
     db_bp,
     db_cn1000,
     db_render_watermark,
-    db_user,
     parse_api_utc,
     utc_now_iso,
 )
@@ -195,118 +191,3 @@ def get_remaining_cn1000_user_ids_for_bp(
         if uid and upd_dt is not None and upd_dt >= cutoff_utc:
             already_updated.add(int(uid))
     return [uid for uid in all_ids if uid not in already_updated]
-
-
-def _parse_retry_after(value: Optional[str]) -> float:
-    if not value:
-        return 10.0
-    try:
-        sec = float(str(value).strip())
-    except (TypeError, ValueError):
-        return 10.0
-    return max(5.0, min(sec, 60.0))
-
-
-async def update_cn1000_remaining_bps(
-    force: bool = False,
-    min_interval_sec: Optional[float] = None,
-    max_retries: int = 4,
-) -> str:
-    """
-    CN#1000 专用串行 BP 增量更新：
-    - 仅作用于本任务，不改动全局 PPYapiv2 / Jobs 并发与限速配置；
-    - 严格逐个串行请求，单次间隔默认 0.35s（可用 CN1000_BP_INTERVAL_SEC 覆盖）；
-    - 遇到 429 按 Retry-After 退避重试，遇到 401 刷新 token 后重试，遇到 404 记入封禁表并跳过。
-    """
-    import aiohttp
-    from ATRIlib.API import PPYapiv2
-    from ATRIlib.Manager.UserManager import update_bp
-
-    remaining_ids = get_remaining_cn1000_user_ids_for_bp(force=force)
-    if not remaining_ids:
-        return "CN#1000 剩余待更新用户为 0 个"
-
-    if min_interval_sec is None:
-        raw_interval = os.getenv("CN1000_BP_INTERVAL_SEC", "").strip()
-        try:
-            interval = max(0.0, float(raw_interval)) if raw_interval else 0.35
-        except ValueError:
-            interval = 0.35
-    else:
-        interval = max(0.0, float(min_interval_sec))
-
-    total_users = len(remaining_ids)
-    success_users = 0
-    start_time = time.time()
-    timeout = aiohttp.ClientTimeout(total=20)
-    last_req_at = 0.0
-
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        for uid in remaining_ids:
-            url = f"https://osu.ppy.sh/api/v2/users/{uid}/scores/best?mode=osu&limit=100"
-            backoff = 2.0
-            succeeded = False
-            for attempt in range(max_retries):
-                if interval > 0 and last_req_at > 0:
-                    elapsed_since_last = time.monotonic() - last_req_at
-                    if elapsed_since_last < interval:
-                        await asyncio.sleep(interval - elapsed_since_last)
-                last_req_at = time.monotonic()
-                try:
-                    async with session.get(url, headers=PPYapiv2.headers) as resp:
-                        if resp.status == 404:
-                            user_doc = db_user.find_one({"id": uid}) or {}
-                            add_banned_user(uid, user_doc.get("username"))
-                            logger.warning("CN1000 BP update: 用户 %s 404，已记录到 banned_user", uid)
-                            break
-                        if resp.status == 429:
-                            wait_sec = _parse_retry_after(resp.headers.get("Retry-After"))
-                            logger.warning(
-                                "CN1000 BP update: 用户 %s 触发 429，等待 %.1fs 后重试 (%d/%d)",
-                                uid,
-                                wait_sec,
-                                attempt + 1,
-                                max_retries,
-                            )
-                            await asyncio.sleep(wait_sec)
-                            continue
-                        if resp.status == 401:
-                            try:
-                                PPYapiv2.get_token()
-                            except Exception as tok_exc:
-                                logger.warning("CN1000 BP update: 刷新 token 失败: %s", tok_exc)
-                            await asyncio.sleep(1.0)
-                            continue
-                        if resp.status != 200:
-                            text = await resp.text()
-                            raise RuntimeError(f"HTTP {resp.status}: {text[:120]}")
-                        bpdata = await resp.json()
-                    update_bp(bpdata)
-                    succeeded = True
-                    break
-                except Exception as exc:
-                    if attempt == max_retries - 1:
-                        logger.error("CN1000 BP update: 用户 %s 最终失败: %s", uid, exc)
-                    else:
-                        logger.warning(
-                            "CN1000 BP update: 用户 %s 异常 (%s)，%.1fs 后重试 (%d/%d)",
-                            uid,
-                            exc,
-                            backoff,
-                            attempt + 1,
-                            max_retries,
-                        )
-                        await asyncio.sleep(backoff)
-                        backoff *= 2.0
-            if succeeded:
-                success_users += 1
-
-    total_time = round(time.time() - start_time, 2)
-    fail_count = total_users - success_users
-    result_text = f"[CN1000增量] 共遍历{total_users}个用户bp"
-    if fail_count != 0:
-        result_text += f"\n失败{fail_count}个"
-    else:
-        result_text += "\n全部成功"
-    result_text += f"\n用时{total_time}s"
-    return result_text
