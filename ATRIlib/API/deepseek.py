@@ -81,25 +81,45 @@ MAX_BATCH_SIZE = 2000
 MAX_BATCH_ITEMS = 4
 
 
+# 匹配 Markdown 图片（含带外层链接的图片）及 HTML 媒体标签/块
+_MD_URL_PATTERN = r"(?:<[^>]+>|[^()\s]+(?:\([^()]*\)[^()\s]*)*)(?:\s+(?:\"[^\"]*\"|'[^']*'))?"
+_MD_IMAGE_PATTERN = rf"!\[[^\]]*\]\({_MD_URL_PATTERN}\)"
+_MD_LINKED_IMAGE_PATTERN = rf"\[\s*{_MD_IMAGE_PATTERN}\s*\]\({_MD_URL_PATTERN}\)"
+
+MEDIA_BLOCK_PATTERN = re.compile(
+    rf"{_MD_LINKED_IMAGE_PATTERN}"
+    rf"|{_MD_IMAGE_PATTERN}"
+    rf"|<video\b[^>]*>.*?</video>"
+    rf"|<picture\b[^>]*>.*?</picture>"
+    rf"|<figure\b[^>]*>.*?</figure>"
+    rf"|<a\b[^>]*>\s*<img\b[^>]*/?>\s*</a>"
+    rf"|</?(?:img|video|source|picture)\b[^>]*>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def strip_media(text: str) -> str:
+    """移除文本中的 Markdown 图片与 HTML 媒体标签，保留纯文本内容。"""
+    cleaned = MEDIA_BLOCK_PATTERN.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 async def batch_translate(texts: List[str]) -> List[str]:
     """
-    批量翻译文本，自动打包和拆分，处理媒体标签（删除img/video标签后翻译剩余内容）
+    批量翻译文本，自动打包和拆分，处理媒体标签（删除图片/视频等媒体后翻译剩余内容）
     """
     if not texts:
         return []
 
     # 预处理：删除媒体标签并记录原始索引和文本
     processed_texts = []
-    media_tag_pattern = re.compile(
-        r"</?(img|video|source)[^>]*>",  # 匹配开标签、闭标签和自闭合标签
-        re.IGNORECASE,
-    )
 
     for i, text in enumerate(texts):
         if not text.strip():
             continue
-        # 删除所有img和video标签
-        cleaned_text = media_tag_pattern.sub("", text).strip()
+        # 删除所有图片、视频等媒体标签
+        cleaned_text = strip_media(text)
         if cleaned_text:  # 只有删除标签后仍有内容才处理
             processed_texts.append((i, cleaned_text))
 
@@ -144,7 +164,7 @@ async def batch_translate(texts: List[str]) -> List[str]:
 
             # 分割逻辑
             sep_pattern = re.compile(r"\n*---SEP---\n*", re.IGNORECASE)
-            batch_results = re.split(sep_pattern, response)
+            batch_results = re.split(sep_pattern, response or "")
             batch_results = [res.strip() for res in batch_results if res.strip()]
 
             # 确保结果数量匹配
@@ -161,12 +181,12 @@ async def batch_translate(texts: List[str]) -> List[str]:
 
             # 写入最终结果
             for idx, result in zip(batch_indices, batch_results):
-                translated_texts[idx] = result.strip()
+                translated_texts[idx] = strip_media(result)
 
         except Exception as e:
             logging.error(f"翻译失败: {e}")
             # 失败时回退到原文（不含媒体标签的版本）
-            for idx in batch_indices:
-                translated_texts[idx] = processed_texts[idx][1]  # 使用已清理的原文
+            for idx, orig_cleaned in batch:
+                translated_texts[idx] = orig_cleaned
 
     return translated_texts

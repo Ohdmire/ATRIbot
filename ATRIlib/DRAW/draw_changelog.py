@@ -73,7 +73,60 @@ async def html_to_image(title, content, max_body_width=1000):
 
             }
     """
-    html_content += "<style>" + css_style + css_content + "</style>"
+    changelog_override_css = """
+            .markdown-body .changelog-message {
+                margin-left: 20px;
+                margin-top: -0.5rem;
+                margin-bottom: 1rem;
+            }
+
+            .markdown-body .changelog-bilingual + .changelog-bilingual,
+            .markdown-body .changelog-bilingual + .changelog-media,
+            .markdown-body .changelog-media + .changelog-bilingual,
+            .markdown-body .changelog-media + .changelog-media {
+                margin-top: 10px;
+            }
+
+            .markdown-body .changelog-zh p,
+            .markdown-body .changelog-zh ul,
+            .markdown-body .changelog-zh ol,
+            .markdown-body .changelog-zh blockquote {
+                margin-bottom: 0.45rem;
+            }
+
+            .markdown-body .changelog-zh > :last-child {
+                margin-bottom: 0.25rem;
+            }
+
+            .markdown-body .changelog-en {
+                color: #b0b8c4;
+                font-size: 0.9em;
+            }
+
+            .markdown-body .changelog-en p,
+            .markdown-body .changelog-en ul,
+            .markdown-body .changelog-en ol,
+            .markdown-body .changelog-en blockquote {
+                margin-bottom: 0.45rem;
+            }
+
+            .markdown-body .changelog-en > :last-child {
+                margin-bottom: 0;
+            }
+
+            .markdown-body .changelog-media p {
+                margin-bottom: 0;
+            }
+
+            .markdown-body .changelog-media img {
+                display: block;
+                margin-top: 6px;
+                max-width: 100%;
+                height: auto;
+                border-radius: 6px;
+            }
+    """
+    html_content += "<style>" + css_style + css_content + changelog_override_css + "</style>"
     html_content += "</head><body>"
 
     html_content += """<div class="header-container">"""
