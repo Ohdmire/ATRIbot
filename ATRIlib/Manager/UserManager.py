@@ -57,7 +57,7 @@ def update_bp(bpdatas, run_bp1_hook: bool = True):
     # 批量更新 score 表
     bulk_update_db_score(processed_bps)
 
-    # 更新 bp 表中的 BP 数据（并写入 updated_at / updated_date，同时回写 cn1000）
+    # 更新 bp 表中的 BP 数据（并写入 UTC updated_at，同时回写 cn1000）
     update_db_bp(user_id, final_bp_data)
 
     # 顺带检查 BP1 是否进入渲染队列（零额外 API 请求，失败不影响主流程）

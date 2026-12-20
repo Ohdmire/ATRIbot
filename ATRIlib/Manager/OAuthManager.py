@@ -1,14 +1,15 @@
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Awaitable, Callable, Optional
 
 from ATRIlib.Config import config
 from ATRIlib.DB.Mongodb import (
-    BEIJING_TZ,
-    beijing_now,
     db_bind,
     db_oauth_state,
+    format_api_utc,
+    parse_api_utc,
     update_db_bind,
+    utc_now,
 )
 from ATRIlib.Manager.UserManager import update_user
 
@@ -35,8 +36,8 @@ def create_osu_oauth_login(
         raise ValueError("未找到绑定记录，请先绑定 osu! 账号后再进行官方认证")
     expected_osu_id = int(bind["user_id"])
 
-    now = beijing_now()
-    expires_at = (now + timedelta(seconds=OAUTH_STATE_TTL_SECONDS)).isoformat()
+    now = utc_now()
+    expires_at = format_api_utc(now + timedelta(seconds=OAUTH_STATE_TTL_SECONDS))
     state = secrets.token_urlsafe(32)
 
     db_oauth_state.collection.delete_many({"qq_id": int(qq_id)})
@@ -46,7 +47,7 @@ def create_osu_oauth_login(
             "qq_id": int(qq_id),
             "expected_osu_id": expected_osu_id,
             "redirect_uri": target_redirect,
-            "created_at": now.isoformat(),
+            "created_at": format_api_utc(now),
             "expires_at": expires_at,
         }
     )
@@ -64,14 +65,6 @@ def create_osu_oauth_login(
     }
 
 
-def _parse_iso_dt(value: str) -> datetime:
-    text = value.replace("Z", "+00:00")
-    dt = datetime.fromisoformat(text)
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=BEIJING_TZ)
-    return dt.astimezone(BEIJING_TZ)
-
-
 async def handle_osu_oauth_callback(
     code: str,
     state: str,
@@ -86,9 +79,9 @@ async def handle_osu_oauth_callback(
     if not state_doc:
         raise ValueError("OAuth state 无效或已被使用")
 
-    now = beijing_now()
-    expires_at_str = state_doc.get("expires_at")
-    if not expires_at_str or _parse_iso_dt(expires_at_str) < now:
+    now = utc_now()
+    expires_at = parse_api_utc(state_doc.get("expires_at"))
+    if expires_at is None or expires_at < now:
         raise ValueError("OAuth state 已过期，请重新发起认证")
 
     qq_id = int(state_doc["qq_id"])
@@ -134,7 +127,7 @@ async def handle_osu_oauth_callback(
     if other_bind is not None and int(other_bind.get("id")) != qq_id:
         raise ValueError("该 osu! 账号已被其他 QQ 绑定，请联系管理员解绑")
 
-    now_iso = now.isoformat()
+    now_iso = format_api_utc(now)
     update_user(me_data)
     update_db_bind(
         qq_id,

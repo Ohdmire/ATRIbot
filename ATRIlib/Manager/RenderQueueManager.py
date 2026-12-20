@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Awaitable, Callable, Optional
 
 from pymongo.errors import DuplicateKeyError
@@ -9,8 +9,7 @@ from pymongo.errors import DuplicateKeyError
 from ATRIlib.Config import config as app_config
 from ATRIlib.DB.Mongodb import (
     BEIJING_TZ,
-    beijing_now,
-    beijing_now_iso_and_date,
+    beijing_today_str,
     db_bind,
     db_cn1000,
     db_render_done,
@@ -19,6 +18,10 @@ from ATRIlib.DB.Mongodb import (
     db_render_skip,
     db_render_watermark,
     db_user,
+    format_api_utc,
+    parse_api_utc,
+    utc_now,
+    utc_now_iso,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,15 +47,14 @@ def _validate_date_str(value: str) -> str:
 
 
 def _default_watermark() -> dict:
-    now_iso, today_str = beijing_now_iso_and_date()
     return {
         "_id": "global",
-        "watermark_date": today_str,
+        "watermark_date": beijing_today_str(),
         "cn1000_pp": 0.0,
         "max_rendering": 4,
         "lease_seconds": 1800,
         "max_attempts": 3,
-        "updated_at": now_iso,
+        "updated_at": utc_now_iso(),
     }
 
 
@@ -65,19 +67,9 @@ MUTABLE_WATERMARK_FIELDS = {
 
 
 def _parse_iso_to_bj(value) -> Optional[datetime]:
-    """将 UTC / 带时区 ISO 字符串或 datetime 统一转换为 UTC+8（naive 默认为 UTC）。"""
-    if not value:
-        return None
-    try:
-        if isinstance(value, datetime):
-            dt = value
-        else:
-            dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(BEIJING_TZ)
-    except Exception:
-        return None
+    """仅在内存比较或展示时，将库内/API 的 UTC 时间转换为 UTC+8。"""
+    dt_utc = parse_api_utc(value)
+    return dt_utc.astimezone(BEIJING_TZ) if dt_utc is not None else None
 
 
 def _normalize_mods(mods) -> list[str]:
@@ -112,8 +104,7 @@ def update_watermark(patch: dict) -> dict:
     for key, caster in MUTABLE_WATERMARK_FIELDS.items():
         if key in patch and patch[key] is not None:
             updates[key] = caster(patch[key])
-    now_iso, _ = beijing_now_iso_and_date()
-    updates["updated_at"] = now_iso
+    updates["updated_at"] = utc_now_iso()
     defaults = _default_watermark()
     db_render_watermark.collection.update_one(
         {"_id": "global"},
@@ -129,7 +120,7 @@ def update_watermark(patch: dict) -> dict:
 def advance_watermark_date(target_date: Optional[str] = None) -> dict:
     """将日期水位线单调推进到 target_date（默认为今天北京日期）。"""
     if target_date is None:
-        _, target_date = beijing_now_iso_and_date()
+        target_date = beijing_today_str()
     else:
         target_date = _validate_date_str(target_date)
     wm = get_watermark()
@@ -256,7 +247,7 @@ def score_exists_anywhere(score_id: int) -> Optional[str]:
 
 
 def build_render_task_doc(bp1: dict, pool_source: str, is_verified: bool) -> dict:
-    now_iso, _ = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     user = bp1.get("user") or {}
     beatmap = bp1.get("beatmap") or {}
     beatmapset = bp1.get("beatmapset") or {}
@@ -272,9 +263,6 @@ def build_render_task_doc(bp1: dict, pool_source: str, is_verified: bool) -> dic
     acc_pct = raw_acc * 100.0 if raw_acc <= 1.0 else raw_acc
 
     ended_at = bp1.get("ended_at") or bp1.get("created_at") or ""
-    ended_bj = _parse_iso_to_bj(ended_at)
-    ended_at_bj = ended_bj.isoformat() if ended_bj else ""
-    ended_date_bj = ended_bj.strftime("%Y-%m-%d") if ended_bj else ""
 
     client_mode = "LAZER" if (bp1.get("build_id") or not bp1.get("legacy_score_id")) else "STABLE"
 
@@ -339,8 +327,6 @@ def build_render_task_doc(bp1: dict, pool_source: str, is_verified: bool) -> dic
         "client_mode": client_mode,
         "has_replay": bool(bp1.get("has_replay", bp1.get("replay", False))),
         "ended_at": ended_at,
-        "ended_at_bj": ended_at_bj,
-        "ended_date_bj": ended_date_bj,
         "attempts": 0,
         "created_at": now_iso,
         "updated_at": now_iso,
@@ -394,7 +380,7 @@ def check_and_enqueue_bp1(
         }
 
     task_doc = build_render_task_doc(bp1, pool_source, is_verified)
-    now_iso, _ = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
 
     if not task_doc["has_replay"]:
         skip_doc = {
@@ -434,16 +420,17 @@ def claim_render_task(worker_id: str) -> tuple[Optional[dict], str]:
     if not doc:
         return None, "empty"
 
-    now = beijing_now()
+    now = utc_now()
+    now_iso = format_api_utc(now)
     lease_seconds = int(wm.get("lease_seconds", 1800))
-    lease_until = (now + timedelta(seconds=lease_seconds)).isoformat()
+    lease_until = format_api_utc(now + timedelta(seconds=lease_seconds))
     rendering_doc = {
         **doc,
         "worker_id": worker_id,
-        "claimed_at": now.isoformat(),
+        "claimed_at": now_iso,
         "lease_until": lease_until,
         "attempts": int(doc.get("attempts", 0)) + 1,
-        "updated_at": now.isoformat(),
+        "updated_at": now_iso,
     }
     try:
         db_render_rendering.collection.insert_one(rendering_doc)
@@ -463,11 +450,11 @@ def heartbeat_render_task(
 ) -> Optional[dict]:
     sid = int(score_id)
     wm = get_watermark()
-    now = beijing_now()
-    lease_until = (now + timedelta(seconds=int(wm.get("lease_seconds", 1800)))).isoformat()
+    now = utc_now()
+    lease_until = format_api_utc(now + timedelta(seconds=int(wm.get("lease_seconds", 1800))))
     updates = {
         "lease_until": lease_until,
-        "updated_at": now.isoformat(),
+        "updated_at": format_api_utc(now),
     }
     if progress is not None:
         updates["progress"] = progress
@@ -490,7 +477,7 @@ def complete_render_task(score_id: int, payload: Optional[dict] = None) -> Optio
         existing = db_render_done.collection.find_one({"_id": sid})
         return existing
 
-    now_iso, _ = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     done_doc = {
         **doc,
         "completed_at": now_iso,
@@ -526,7 +513,7 @@ def skip_render_task(
         existing = db_render_skip.collection.find_one({"_id": sid})
         return existing
 
-    now_iso, _ = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     skip_doc = {
         **doc,
         "skip_reason": skip_reason,
@@ -544,19 +531,24 @@ def skip_render_task(
 
 
 def reclaim_expired_render_tasks() -> dict:
-    """回收租约超时的 render_rendering 任务。"""
+    """回收租约超时的 render_rendering 任务（按 UTC 时间戳比较，兼容旧时区格式）。"""
     wm = get_watermark()
     max_attempts = int(wm.get("max_attempts", 3))
-    now_iso, _ = beijing_now_iso_and_date()
+    now_utc = utc_now()
+    now_iso = format_api_utc(now_utc)
 
-    expired = list(
-        db_render_rendering.collection.find({"lease_until": {"$lt": now_iso}})
-    )
+    active_docs = list(db_render_rendering.collection.find({}))
+    expired = []
+    for item in active_docs:
+        lease_dt = parse_api_utc(item.get("lease_until"))
+        if lease_dt is not None and lease_dt < now_utc:
+            expired.append(item)
+
     requeued = 0
     skipped = 0
     for item in expired:
         doc = db_render_rendering.collection.find_one_and_delete(
-            {"_id": item["_id"], "lease_until": {"$lt": now_iso}}
+            {"_id": item["_id"], "lease_until": item.get("lease_until")}
         )
         if not doc:
             continue
@@ -594,7 +586,7 @@ def requeue_task(score_id: int) -> Optional[dict]:
     doc = db_render_skip.collection.find_one_and_delete({"_id": sid})
     if not doc:
         return None
-    now_iso, _ = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     pending_doc = {**doc, "attempts": 0, "updated_at": now_iso}
     for k in ("skip_reason", "error_detail", "skipped_at", "worker_id", "lease_until", "claimed_at"):
         pending_doc.pop(k, None)

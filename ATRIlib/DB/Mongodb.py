@@ -6,13 +6,47 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 _clients: dict[str, MongoClient] = {}
 
 
-def beijing_now() -> datetime:
-    return datetime.now(BEIJING_TZ)
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-def beijing_now_iso_and_date() -> tuple[str, str]:
-    now = beijing_now()
-    return now.isoformat(), now.strftime("%Y-%m-%d")
+def format_api_utc(dt: datetime) -> str:
+    """严格遵循 osu! API UTC ISO-8601 格式：YYYY-MM-DDTHH:MM:SSZ。"""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def utc_now_iso() -> str:
+    return format_api_utc(utc_now())
+
+
+def parse_api_utc(value) -> datetime | None:
+    """解析数据库/API 中的 ISO 时间字符串或 datetime 为 UTC datetime（naive 视为 UTC）。"""
+    if not value:
+        return None
+    try:
+        if isinstance(value, datetime):
+            dt = value
+        else:
+            dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def beijing_today_str() -> str:
+    """仅用于内存业务逻辑判断当前 UTC+8 日期，不写入数据库时间戳字段。"""
+    return datetime.now(BEIJING_TZ).strftime("%Y-%m-%d")
+
+
+def beijing_day_start_utc(date_str: str | None = None) -> datetime:
+    """将 UTC+8 自然日 (YYYY-MM-DD) 转换为对应日初的 UTC datetime。"""
+    target = date_str or beijing_today_str()
+    bj_start = datetime.strptime(target, "%Y-%m-%d").replace(tzinfo=BEIJING_TZ)
+    return bj_start.astimezone(timezone.utc)
 
 
 class Mongodb:
@@ -85,9 +119,9 @@ def ensure_render_and_cn1000_indexes():
     """为 cn1000、渲染队列及增量更新字段建立索引。"""
     db_cn1000.collection.create_index("user_id", unique=True)
     db_cn1000.collection.create_index([("active", 1), ("country_rank", 1)])
-    db_cn1000.collection.create_index("bp_updated_date")
-    db_bp.collection.create_index([("id", 1), ("updated_date", 1)])
-    db_user.collection.create_index([("id", 1), ("updated_date", 1)])
+    db_cn1000.collection.create_index("bp_updated_at")
+    db_bp.collection.create_index([("id", 1), ("updated_at", 1)])
+    db_user.collection.create_index([("id", 1), ("updated_at", 1)])
     db_bind.collection.create_index([("user_id", 1), ("verify", 1)])
     db_render_pending.collection.create_index(
         [("priority", -1), ("pp", -1), ("created_at", 1)]
@@ -130,11 +164,10 @@ def update_db_unrankscore(scoredata):
 
 # 写入用户信息
 def update_db_user(userdata):
-    now_iso, today_str = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     doc = {
         **userdata,
         "updated_at": now_iso,
-        "updated_date": today_str,
     }
     db_user.update(
         {"id": userdata["id"]},  # 查询条件
@@ -164,12 +197,11 @@ def update_db_user_daily(userdata, date_str=None):
 
 # 写入到bp表
 def update_db_bp(user_id, bpdata):
-    now_iso, today_str = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     doc = {
         **bpdata,
         "id": user_id,
         "updated_at": now_iso,
-        "updated_date": today_str,
     }
     db_bp.update(
         {"id": user_id},  # 查询条件
@@ -182,7 +214,6 @@ def update_db_bp(user_id, bpdata):
         {
             "$set": {
                 "bp_updated_at": now_iso,
-                "bp_updated_date": today_str,
                 "updated_at": now_iso,
             }
         },
@@ -191,7 +222,7 @@ def update_db_bp(user_id, bpdata):
 
 # 写入绑定信息
 def update_db_bind(qq_id, userdata, verify=None, verified_osu_id=None, verified_at=None):
-    now_iso, _ = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     existing = db_bind.find_one({"id": qq_id})
     update_doc = {
         "id": qq_id,

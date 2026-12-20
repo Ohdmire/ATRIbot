@@ -5,10 +5,12 @@ from typing import Awaitable, Callable, Optional
 from pymongo import UpdateOne
 
 from ATRIlib.DB.Mongodb import (
-    beijing_now_iso_and_date,
+    beijing_day_start_utc,
     db_bp,
     db_cn1000,
     db_render_watermark,
+    parse_api_utc,
+    utc_now_iso,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,7 +58,7 @@ async def sync_cn1000(
 
         fetch_page_fn = _default_fetch
 
-    now_iso, today_str = beijing_now_iso_and_date()
+    now_iso = utc_now_iso()
     active_before = db_cn1000.collection.count_documents({"active": True})
 
     effective_full = full_refresh or active_before < 900 or active_before > 1050
@@ -88,7 +90,6 @@ async def sync_cn1000(
                                 "active": True,
                                 "dropped_at": None,
                                 "rank_updated_at": now_iso,
-                                "rank_updated_date": today_str,
                                 "updated_at": now_iso,
                             }
                         },
@@ -110,7 +111,6 @@ async def sync_cn1000(
                                 "active": False,
                                 "dropped_at": now_iso,
                                 "rank_updated_at": now_iso,
-                                "rank_updated_date": today_str,
                                 "updated_at": now_iso,
                             }
                         },
@@ -174,31 +174,40 @@ async def sync_cn1000(
 def get_remaining_cn1000_user_ids_for_bp(
     today_str: Optional[str] = None, force: bool = False
 ) -> list[int]:
-    """返回今日尚未更新 BP 的 CN#1000 活跃玩家 ID（自动跳过已在 bind 阶段更新的用户）。"""
-    if today_str is None:
-        _, today_str = beijing_now_iso_and_date()
+    """返回今日(UTC+8)尚未更新 BP 的 CN#1000 活跃玩家 ID（基于库内 UTC updated_at 换算判断）。"""
+    cutoff_utc = beijing_day_start_utc(today_str)
 
     docs = list(
         db_cn1000.collection.find(
             {"active": True},
-            {"user_id": 1, "bp_updated_date": 1, "country_rank": 1},
+            {"user_id": 1, "bp_updated_at": 1, "country_rank": 1},
         ).sort("country_rank", 1)
     )
 
     if force:
         return [int(d["user_id"]) for d in docs if d.get("user_id")]
 
-    candidates = [
-        int(d["user_id"])
-        for d in docs
-        if d.get("user_id") and d.get("bp_updated_date") != today_str
-    ]
+    candidates = []
+    for d in docs:
+        uid = d.get("user_id")
+        if not uid:
+            continue
+        bp_dt = parse_api_utc(d.get("bp_updated_at"))
+        if bp_dt is not None and bp_dt >= cutoff_utc:
+            continue
+        candidates.append(int(uid))
+
     if not candidates:
         return []
 
     already_updated_cursor = db_bp.collection.find(
-        {"id": {"$in": candidates}, "updated_date": today_str},
-        {"id": 1},
+        {"id": {"$in": candidates}},
+        {"id": 1, "updated_at": 1},
     )
-    already_updated = {int(d["id"]) for d in already_updated_cursor if d.get("id")}
+    already_updated = set()
+    for d in already_updated_cursor:
+        uid = d.get("id")
+        upd_dt = parse_api_utc(d.get("updated_at"))
+        if uid and upd_dt is not None and upd_dt >= cutoff_utc:
+            already_updated.add(int(uid))
     return [uid for uid in candidates if uid not in already_updated]

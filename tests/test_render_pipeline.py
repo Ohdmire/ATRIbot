@@ -275,20 +275,27 @@ class TestRenderPipeline(unittest.TestCase):
         mongo_mod.update_db_user(raw_user)
         self.assertNotIn("updated_at", raw_user)
         u_doc = self.db_user.find_one({"id": 1001})
-        self.assertTrue(u_doc["updated_at"])
-        self.assertEqual(len(u_doc["updated_date"]), 10)
+        self.assertTrue(u_doc["updated_at"].endswith("Z"))
+        self.assertEqual(len(u_doc["updated_at"]), 20)
+        self.assertNotIn("updated_date", u_doc)
 
-        # seed cn1000 entry to confirm update_db_bp mirrors bp_updated_date
+        # seed cn1000 entry to confirm update_db_bp mirrors UTC bp_updated_at (no *_date field)
         self.db_cn1000.collection.insert_one({"user_id": 1001, "active": True, "country_rank": 10})
         raw_bp = {"bps": [1]}
         mongo_mod.update_db_bp(1001, raw_bp)
         self.assertNotIn("updated_at", raw_bp)
-        self.assertTrue(self.db_bp.find_one({"id": 1001})["updated_date"])
-        self.assertTrue(self.db_cn1000.find_one({"user_id": 1001})["bp_updated_date"])
+        bp_doc = self.db_bp.find_one({"id": 1001})
+        cn_doc = self.db_cn1000.find_one({"user_id": 1001})
+        self.assertTrue(bp_doc["updated_at"].endswith("Z"))
+        self.assertNotIn("updated_date", bp_doc)
+        self.assertTrue(cn_doc["bp_updated_at"].endswith("Z"))
+        self.assertNotIn("bp_updated_date", cn_doc)
 
         # bind verify preserved on same user_id, reset on different user_id
-        mongo_mod.update_db_bind(123456, {"id": 1001}, verify=True, verified_osu_id=1001, verified_at="2026-12-20T00:00:00+08:00")
-        self.assertTrue(self.db_bind.find_one({"id": 123456})["verify"])
+        mongo_mod.update_db_bind(123456, {"id": 1001}, verify=True, verified_osu_id=1001, verified_at="2026-12-20T00:00:00Z")
+        b_doc = self.db_bind.find_one({"id": 123456})
+        self.assertTrue(b_doc["verify"])
+        self.assertTrue(b_doc["updated_at"].endswith("Z"))
         mongo_mod.update_db_bind(123456, {"id": 1001})
         self.assertTrue(self.db_bind.find_one({"id": 123456})["verify"])
         mongo_mod.update_db_bind(123456, {"id": 2002})
@@ -341,15 +348,19 @@ class TestRenderPipeline(unittest.TestCase):
         self.assertTrue(self.db_cn1000.find_one({"user_id": 1050})["active"])
         self.assertFalse(self.db_cn1000.find_one({"user_id": 1000})["active"])
         self.assertEqual(self.db_watermark.find_one({"_id": "global"})["cn1000_pp"], 9001.0)
-        # Preserve bp_updated_date of user 10
-        self.assertTrue(self.db_cn1000.find_one({"user_id": 10})["bp_updated_date"])
+        # Preserve bp_updated_at (strict UTC Z) of user 10, no *_date fields stored
+        cn10 = self.db_cn1000.find_one({"user_id": 10})
+        self.assertTrue(cn10["bp_updated_at"].endswith("Z"))
+        self.assertNotIn("bp_updated_date", cn10)
+        self.assertNotIn("rank_updated_date", cn10)
 
     def test_enqueue_date_watermark_dedup_and_state_transitions(self):
         import ATRIlib.Manager.RenderQueueManager as rq_mod
-        from ATRIlib.DB.Mongodb import beijing_now
+        from ATRIlib.DB.Mongodb import BEIJING_TZ, beijing_today_str, format_api_utc, utc_now
 
-        now = beijing_now()
-        today_str = now.strftime("%Y-%m-%d")
+        now_utc = utc_now()
+        now_bj = now_utc.astimezone(BEIJING_TZ)
+        today_str = beijing_today_str()
         rq_mod.update_watermark({"watermark_date": today_str})
         # Set CN#1000 total PP threshold to 8000; user 2 (verified non-CN#1000) has 8500pp (> 8000)
         self.db_watermark.collection.update_one(
@@ -365,36 +376,38 @@ class TestRenderPipeline(unittest.TestCase):
         self.db_user.collection.insert_one({"id": 4, "username": "VerifiedLow", "statistics": {"pp": 7500.0}})
 
         # Uneligible unverified user ignored
-        r = rq_mod.check_and_enqueue_bp1(_make_bp1(101, 3), now_bj=now)
+        r = rq_mod.check_and_enqueue_bp1(_make_bp1(101, 3), now_bj=now_bj)
         self.assertEqual(r["action"], "ignored")
         self.assertEqual(r["reason"], "need_verify")
 
         # Verified non-CN#1000 with total PP <= CN#1000 threshold rejected
-        r_low = rq_mod.check_and_enqueue_bp1(_make_bp1(110, 4), now_bj=now)
+        r_low = rq_mod.check_and_enqueue_bp1(_make_bp1(110, 4), now_bj=now_bj)
         self.assertEqual(r_low["action"], "ignored")
         self.assertEqual(r_low["reason"], "below_cn1000_total_pp")
 
         # Below watermark_date ignored
-        old_time = (now - timedelta(days=2)).isoformat()
-        r = rq_mod.check_and_enqueue_bp1(_make_bp1(102, 1, ended_at=old_time), now_bj=now)
+        old_time = format_api_utc(now_utc - timedelta(days=2))
+        r = rq_mod.check_and_enqueue_bp1(_make_bp1(102, 1, ended_at=old_time), now_bj=now_bj)
         self.assertEqual(r["reason"], "below_watermark_date")
 
         # has_replay=False goes to render_skip
-        r = rq_mod.check_and_enqueue_bp1(_make_bp1(103, 1, has_replay=False), now_bj=now)
+        r = rq_mod.check_and_enqueue_bp1(_make_bp1(103, 1, has_replay=False), now_bj=now_bj)
         self.assertEqual(r["action"], "skipped")
         self.assertIsNotNone(self.db_skip.find_one({"_id": 103}))
 
         # Valid cn1000 & verified go to render_pending
-        self.assertEqual(rq_mod.check_and_enqueue_bp1(_make_bp1(104, 1, pp=700.0), now_bj=now)["action"], "enqueued")
-        self.assertEqual(rq_mod.check_and_enqueue_bp1(_make_bp1(105, 2, pp=400.0), now_bj=now)["action"], "enqueued")
+        self.assertEqual(rq_mod.check_and_enqueue_bp1(_make_bp1(104, 1, pp=700.0), now_bj=now_bj)["action"], "enqueued")
+        self.assertEqual(rq_mod.check_and_enqueue_bp1(_make_bp1(105, 2, pp=400.0), now_bj=now_bj)["action"], "enqueued")
         # Duplicate rejected
-        self.assertEqual(rq_mod.check_and_enqueue_bp1(_make_bp1(104, 1), now_bj=now)["reason"], "duplicate:render_pending")
+        self.assertEqual(rq_mod.check_and_enqueue_bp1(_make_bp1(104, 1), now_bj=now_bj)["reason"], "duplicate:render_pending")
 
         # Verified user has higher priority (2 > 1) so claimed first
         rq_mod.update_watermark({"max_rendering": 1, "max_attempts": 2})
         task, reason = rq_mod.claim_render_task("gpu-1")
         self.assertEqual(reason, "claimed")
         self.assertEqual(task["_id"], 105)
+        self.assertTrue(task["claimed_at"].endswith("Z"))
+        self.assertTrue(task["lease_until"].endswith("Z"))
 
         # max_rendering enforced
         task2, reason2 = rq_mod.claim_render_task("gpu-2")
@@ -404,13 +417,14 @@ class TestRenderPipeline(unittest.TestCase):
         # Complete moves rendering -> done
         done = rq_mod.complete_render_task(105, {"bvid": "BV1TEST000001"})
         self.assertEqual(done["bvid"], "BV1TEST000001")
+        self.assertTrue(done["completed_at"].endswith("Z"))
         self.assertIsNone(self.db_rendering.find_one({"_id": 105}))
         self.assertIsNotNone(self.db_done.find_one({"_id": 105}))
 
         # Reclaim expired lease -> retries once then moves to skip
         task3, _ = rq_mod.claim_render_task("gpu-1")
         self.assertEqual(task3["_id"], 104)
-        past = (now - timedelta(minutes=5)).isoformat()
+        past = format_api_utc(now_utc - timedelta(minutes=5))
         self.db_rendering.collection.update_one({"_id": 104}, {"$set": {"lease_until": past}})
         res1 = rq_mod.reclaim_expired_render_tasks()
         self.assertEqual(res1["requeued"], 1)
@@ -422,21 +436,28 @@ class TestRenderPipeline(unittest.TestCase):
         self.assertIsNotNone(self.db_skip.find_one({"_id": 104}))
 
         # Advance watermark_date rejects scores dated before tomorrow
-        tomorrow_str = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+        tomorrow_str = (now_bj + timedelta(days=1)).strftime("%Y-%m-%d")
         wm = rq_mod.advance_watermark_date(tomorrow_str)
         self.assertEqual(wm["watermark_date"], tomorrow_str)
-        res_old = rq_mod.check_and_enqueue_bp1(_make_bp1(106, 1, ended_at=now.isoformat()), now_bj=now)
+        res_old = rq_mod.check_and_enqueue_bp1(_make_bp1(106, 1, ended_at=format_api_utc(now_utc)), now_bj=now_bj)
         self.assertEqual(res_old["reason"], "below_watermark_date")
 
-        # UTC -> UTC+8 date rollover check
+        # UTC -> UTC+8 date rollover check (DB keeps raw API ended_at, no *_bj fields!)
         rq_mod.update_watermark({"watermark_date": "2026-12-20"})
         res_utc_ok = rq_mod.check_and_enqueue_bp1(_make_bp1(107, 1, ended_at="2026-12-19T18:00:00Z"))
         self.assertEqual(res_utc_ok["action"], "enqueued")
-        self.assertEqual(self.db_pending.find_one({"_id": 107})["ended_date_bj"], "2026-12-20")
+        doc107 = self.db_pending.find_one({"_id": 107})
+        self.assertEqual(doc107["ended_at"], "2026-12-19T18:00:00Z")
+        self.assertTrue(doc107["created_at"].endswith("Z"))
+        self.assertTrue(doc107["updated_at"].endswith("Z"))
+        self.assertNotIn("ended_at_bj", doc107)
+        self.assertNotIn("ended_date_bj", doc107)
 
         res_naive_utc_ok = rq_mod.check_and_enqueue_bp1(_make_bp1(108, 1, ended_at="2026-12-19T18:00:00"))
         self.assertEqual(res_naive_utc_ok["action"], "enqueued")
-        self.assertEqual(self.db_pending.find_one({"_id": 108})["ended_date_bj"], "2026-12-20")
+        doc108 = self.db_pending.find_one({"_id": 108})
+        self.assertEqual(doc108["ended_at"], "2026-12-19T18:00:00")
+        self.assertNotIn("ended_at_bj", doc108)
 
         res_utc_prev = rq_mod.check_and_enqueue_bp1(_make_bp1(109, 1, ended_at="2026-12-19T15:59:59Z"))
         self.assertEqual(res_utc_prev["reason"], "below_watermark_date")
@@ -444,10 +465,10 @@ class TestRenderPipeline(unittest.TestCase):
     def test_manual_check_user_bp1_and_wake_push(self):
         import ATRIlib.Manager.RenderQueueManager as rq_mod
         import ATRIlib.Manager.OAuthManager as oauth_mod
-        from ATRIlib.DB.Mongodb import beijing_now
+        from ATRIlib.DB.Mongodb import beijing_today_str, utc_now_iso
 
-        now = beijing_now()
-        today_str = now.strftime("%Y-%m-%d")
+        now_iso = utc_now_iso()
+        today_str = beijing_today_str()
         self.db_watermark.collection.update_one(
             {"_id": "global"},
             {"$set": {"cn1000_pp": 8000.0, "watermark_date": today_str}},
@@ -484,7 +505,7 @@ class TestRenderPipeline(unittest.TestCase):
             return {"id": uid, "username": "HighPP", "statistics": {"pp": 8600.0}}
 
         async def fetch_bps(uid):
-            return [_make_bp1(5001, uid, pp=600.0, ended_at=now.isoformat(), has_replay=True)]
+            return [_make_bp1(5001, uid, pp=600.0, ended_at=now_iso, has_replay=True)]
 
         with patch.object(rq_mod, "notify_studios_wake") as mock_wake:
             r4 = asyncio.run(
@@ -506,7 +527,7 @@ class TestRenderPipeline(unittest.TestCase):
         import ATRIlib.Manager.CN1000Manager as cn_mod
 
         self.db_watermark.collection.update_one({"_id": "global"}, {"$set": {"cn1000_pp": 0.0}})
-        r_empty_enq = rq_mod.check_and_enqueue_bp1(_make_bp1(5002, 20001, pp=600.0, ended_at=now.isoformat()), user_total_pp=9000.0)
+        r_empty_enq = rq_mod.check_and_enqueue_bp1(_make_bp1(5002, 20001, pp=600.0, ended_at=now_iso), user_total_pp=9000.0)
         self.assertEqual(r_empty_enq["action"], "failed")
         self.assertEqual(r_empty_enq["reason"], "cn1000_pp_empty")
         r_empty_manual = asyncio.run(rq_mod.manual_check_user_bp1(10001, fetch_user_fn=fetch_user_high))

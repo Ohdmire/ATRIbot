@@ -40,7 +40,13 @@ def throttle(seconds=300):
     return decorator
 
 from ATRIlib.TASKS.Jobs import multi_update_users_info_async,multi_update_users_bps_async
-from ATRIlib.DB.Mongodb import beijing_now_iso_and_date, db_bind, db_bp, db_user
+from ATRIlib.DB.Mongodb import (
+    beijing_day_start_utc,
+    db_bind,
+    db_bp,
+    db_user,
+    parse_api_utc,
+)
 from ATRIlib.DB.pipeline_compress_score import remove_non_max_score_docs
 from ATRIlib.DB.pipeline_shiftdatabase import pipeline_shiftdatabase
 from ATRIlib.DB.pipeline_getgroupusers import get_group_users_id_list
@@ -84,15 +90,15 @@ async def job_update_all_bind_user_info(force=False):
 
     skipped = 0
     if not force and users_id_list:
-        _, today_str = beijing_now_iso_and_date()
-        updated_ids = {
-            int(d['id'])
-            for d in db_user.collection.find(
-                {'id': {'$in': users_id_list}, 'updated_date': today_str},
-                {'id': 1},
-            )
-            if d.get('id')
-        }
+        cutoff_utc = beijing_day_start_utc()
+        updated_ids = set()
+        for d in db_user.collection.find(
+            {'id': {'$in': users_id_list}},
+            {'id': 1, 'updated_at': 1},
+        ):
+            upd_dt = parse_api_utc(d.get('updated_at'))
+            if d.get('id') and upd_dt is not None and upd_dt >= cutoff_utc:
+                updated_ids.add(int(d['id']))
         pending_ids = [uid for uid in users_id_list if uid not in updated_ids]
         skipped = len(users_id_list) - len(pending_ids)
         users_id_list = pending_ids
@@ -116,15 +122,15 @@ async def job_update_all_bind_user_bps(force=False):
 
     skipped = 0
     if not force and users_id_list:
-        _, today_str = beijing_now_iso_and_date()
-        updated_ids = {
-            int(d['id'])
-            for d in db_bp.collection.find(
-                {'id': {'$in': users_id_list}, 'updated_date': today_str},
-                {'id': 1},
-            )
-            if d.get('id')
-        }
+        cutoff_utc = beijing_day_start_utc()
+        updated_ids = set()
+        for d in db_bp.collection.find(
+            {'id': {'$in': users_id_list}},
+            {'id': 1, 'updated_at': 1},
+        ):
+            upd_dt = parse_api_utc(d.get('updated_at'))
+            if d.get('id') and upd_dt is not None and upd_dt >= cutoff_utc:
+                updated_ids.add(int(d['id']))
         pending_ids = [uid for uid in users_id_list if uid not in updated_ids]
         skipped = len(users_id_list) - len(pending_ids)
         users_id_list = pending_ids
