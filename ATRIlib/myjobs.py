@@ -50,7 +50,11 @@ from ATRIlib.DB.Mongodb import (
 from ATRIlib.DB.pipeline_compress_score import remove_non_max_score_docs
 from ATRIlib.DB.pipeline_shiftdatabase import pipeline_shiftdatabase
 from ATRIlib.DB.pipeline_getgroupusers import get_group_users_id_list
-from ATRIlib.Manager.CN1000Manager import get_remaining_cn1000_user_ids_for_bp, sync_cn1000
+from ATRIlib.Manager.CN1000Manager import (
+    get_remaining_cn1000_user_ids_for_bp,
+    sync_cn1000,
+    update_cn1000_remaining_bps,
+)
 
 import datetime
 
@@ -144,14 +148,10 @@ async def job_update_all_bind_user_bps(force=False):
     return raw
 
 
-# 增量补刷剩余 CN#1000 玩家 BPs（自动跳过 bind 阶段或今日已更新玩家）
+# 增量补刷剩余 CN#1000 玩家 BPs（局部串行限速，不改动全局并发设置）
 @throttle()
 async def job_update_cn1000_remaining_bps(force=False):
-    remaining_ids = get_remaining_cn1000_user_ids_for_bp(force=force)
-    if not remaining_ids:
-        return 'CN#1000 剩余待更新用户为 0 个'
-    raw = await multi_update_users_bps_async(remaining_ids)
-    return f'[CN1000增量] {raw}'
+    return await update_cn1000_remaining_bps(force=force)
 
 
 # 同步 CN#1000 榜单（默认滚页校准 #1000 边界）
