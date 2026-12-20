@@ -1126,7 +1126,7 @@ async def format_qq_verify(qq_id):
 
     bind = db_bind.find_one({"id": int(qq_id)})
     if not bind or not bind.get("user_id"):
-        return "未找到绑定记录，请先绑定 osu! 账号后再认证。"
+        return ""
     if bind.get("verify"):
         return f"你已完成 osu! 官方认证（uid: {bind.get('verified_osu_id') or bind.get('user_id')}）"
     login = create_osu_oauth_login(int(qq_id))

@@ -831,6 +831,19 @@ class TestRenderPipeline(unittest.TestCase):
         self.assertIsNotNone(self.db_skip.collection.find_one({"_id": 90002}))
         mock_wake.assert_called_once_with(90001)
 
+    def test_verify_unbound_returns_empty_string(self):
+        import ast
+
+        src = open(os.path.join(ROOT, "ATRIproxy.py"), encoding="utf-8").read()
+        tree = ast.parse(src)
+        fn_node = next(
+            n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "format_qq_verify"
+        )
+        ns = {}
+        exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "ATRIproxy.py", "exec"), ns)
+        res = asyncio.run(ns["format_qq_verify"](9999999999))
+        self.assertEqual(res, "")
+
 
 if __name__ == "__main__":
     unittest.main()
