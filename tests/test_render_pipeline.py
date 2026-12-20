@@ -50,6 +50,10 @@ def _match(doc, query):
     if not query:
         return True
     for k, v in query.items():
+        if k == "$or":
+            if not any(_match(doc, sub) for sub in v):
+                return False
+            continue
         dv = doc.get(k)
         if isinstance(v, dict):
             if "$in" in v and dv not in v["$in"]:
@@ -258,6 +262,7 @@ class TestRenderPipeline(unittest.TestCase):
             patch.object(rq_mod, "db_render_done", self.db_done),
             patch.object(rq_mod, "db_render_skip", self.db_skip),
             patch.object(rq_mod, "db_render_watermark", self.db_watermark),
+            patch.object(rq_mod, "db_score", self.db_score),
             patch.object(um_mod, "db_bp", self.db_bp),
             patch.object(um_mod, "db_score", self.db_score),
         ]
@@ -682,6 +687,93 @@ class TestRenderPipeline(unittest.TestCase):
 
         for path in ("/docs", "/redoc", "/openapi.json", "/oauth/osu/login?qq_id=1", "/render/status", "/qq/avgpp"):
             self.assertEqual(client.get(path).status_code, 404, f"{path} should be 404 on isolated oauth app")
+
+    def test_lookup_score_for_render(self):
+        import sys as _sys
+        import types as _types
+        from unittest.mock import AsyncMock
+        import ATRIlib.Manager.RenderQueueManager as rq_mod
+
+        class FakeScoreNotFound(Exception):
+            pass
+
+        fake_ppy = _types.ModuleType("ATRIlib.API.PPYapiv2")
+        fake_ppy.ScoreNotFound = FakeScoreNotFound
+        fake_ppy.get_score_by_id = AsyncMock()
+        fake_ppy.get_beatmap_info = AsyncMock()
+        fake_ppy.get_user_info_fromid = AsyncMock()
+
+        with patch.dict(_sys.modules, {"ATRIlib.API.PPYapiv2": fake_ppy}):
+            # 1. Hit render_skip directly (zero API calls)
+            self.db_skip.collection.insert_one({"_id": 8111520881, "score_id": 8111520881, "username": "Ikuta Haruki"})
+            doc, src = asyncio.run(rq_mod.lookup_score_for_render(8111520881))
+            self.assertEqual(src, "db:render_skip")
+            self.assertEqual(doc["username"], "Ikuta Haruki")
+            self.assertEqual(fake_ppy.get_score_by_id.call_count, 0)
+
+            # 2. Hit db_score, enrich user + beatmap, strip CL mod
+            self.db_user.collection.insert_one({"id": 4242, "username": "LocalUser", "avatar_url": "https://a.ppy.sh/4242"})
+            self.db_score.collection.insert_one({
+                "id": 222333,
+                "user_id": 4242,
+                "beatmap_id": 999888,
+                "pp": 321.5,
+                "accuracy": 0.985,
+                "max_combo": 450,
+                "rank": "S",
+                "mods": [{"acronym": "HD"}, {"acronym": "CL"}],
+                "statistics": {"great": 300, "ok": 5, "meh": 0, "miss": 0},
+                "ended_at": "2026-12-20T05:00:00Z",
+                "has_replay": True,
+            })
+            fake_bm = {
+                "id": 999888,
+                "beatmapset_id": 777666,
+                "version": "Extra",
+                "difficulty_rating": 6.1,
+                "status": "ranked",
+                "beatmapset": {
+                    "id": 777666,
+                    "title": "Test Song",
+                    "artist": "Test Artist",
+                    "creator": "Mapper",
+                    "covers": {"cover@2x": "https://example.com/c.jpg"},
+                },
+            }
+            fake_ppy.get_beatmap_info = AsyncMock(return_value=fake_bm)
+            doc2, src2 = asyncio.run(rq_mod.lookup_score_for_render(222333))
+            self.assertEqual(src2, "db:score")
+            self.assertEqual(doc2["username"], "LocalUser")
+            self.assertEqual(doc2["title"], "Test Song")
+            self.assertEqual(doc2["mods"], ["HD"])
+
+            # 3. Fallback to osu! API v2; 404 returns (None, "not_found")
+            api_score = {
+                "id": 444555,
+                "user_id": 888,
+                "user": {"id": 888, "username": "ApiUser", "country_code": "CN"},
+                "beatmap_id": 111222,
+                "beatmap": {"id": 111222, "beatmapset_id": 333444, "version": "Insane", "difficulty_rating": 5.5},
+                "beatmapset": {"id": 333444, "title": "Api Song", "artist": "Api Artist", "creator": "Creator"},
+                "pp": 512.0,
+                "accuracy": 0.991,
+                "max_combo": 600,
+                "rank": "SH",
+                "mods": [{"acronym": "HD"}, {"acronym": "DT"}, {"acronym": "CL"}],
+                "statistics": {"great": 400, "ok": 3, "meh": 0, "miss": 0},
+                "ended_at": "2026-12-20T06:00:00Z",
+                "has_replay": True,
+            }
+            fake_ppy.get_score_by_id = AsyncMock(return_value=api_score)
+            doc3, src3 = asyncio.run(rq_mod.lookup_score_for_render(444555))
+            self.assertEqual(src3, "osu_api")
+            self.assertEqual(doc3["username"], "ApiUser")
+            self.assertEqual(doc3["mods"], ["HD", "DT"])
+
+            fake_ppy.get_score_by_id = AsyncMock(side_effect=FakeScoreNotFound(999999))
+            doc4, src4 = asyncio.run(rq_mod.lookup_score_for_render(999999))
+            self.assertIsNone(doc4)
+            self.assertEqual(src4, "not_found")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from ATRIlib.DB.Mongodb import (
     db_render_rendering,
     db_render_skip,
     db_render_watermark,
+    db_score,
     db_user,
     format_api_utc,
     parse_api_utc,
@@ -767,6 +768,100 @@ def _serialize_doc(doc: dict) -> dict:
         else:
             out[k] = v
     return out
+
+
+async def lookup_score_for_render(score_id: int) -> tuple[Optional[dict], str]:
+    """
+    按优先级查找渲染所需成绩元数据：
+    1. render_pending / render_rendering / render_done / render_skip（零外部 API 调用）
+    2. db_score（补齐 user 与 beatmap 元数据）
+    3. osu! API v2 /scores/{score_id}
+    """
+    sid = int(score_id)
+    for name, coll in (
+        ("render_pending", db_render_pending),
+        ("render_rendering", db_render_rendering),
+        ("render_done", db_render_done),
+        ("render_skip", db_render_skip),
+    ):
+        found = coll.collection.find_one({"_id": sid})
+        if found is not None:
+            doc = _serialize_doc(found)
+            return doc, f"db:{name}"
+
+    from ATRIlib.API import PPYapiv2
+
+    raw_db_score = db_score.collection.find_one(
+        {"$or": [{"id": sid}, {"legacy_score_id": sid}]}
+    )
+    if raw_db_score is not None:
+        raw_score = {k: v for k, v in raw_db_score.items() if k != "_id"}
+        raw_score["id"] = int(raw_score.get("id") or sid)
+        uid = int(raw_score.get("user_id") or 0)
+        if not raw_score.get("user") and uid > 0:
+            user_doc = db_user.collection.find_one({"id": uid}) or {}
+            cn_doc = db_cn1000.collection.find_one({"_id": uid}) or {}
+            username = user_doc.get("username") or cn_doc.get("username") or ""
+            avatar_url = user_doc.get("avatar_url") or cn_doc.get("avatar_url") or ""
+            country_code = user_doc.get("country_code") or "CN"
+            if not username:
+                try:
+                    api_user = await PPYapiv2.get_user_info_fromid(uid)
+                    if isinstance(api_user, dict):
+                        username = api_user.get("username") or ""
+                        avatar_url = api_user.get("avatar_url") or avatar_url
+                        country_code = api_user.get("country_code") or country_code
+                except Exception as exc:
+                    logger.warning("lookup_score_for_render user fetch failed uid=%s: %s", uid, exc)
+            raw_score["user"] = {
+                "id": uid,
+                "username": username,
+                "avatar_url": avatar_url,
+                "country_code": country_code,
+            }
+        bid = int(raw_score.get("beatmap_id") or 0)
+        if bid > 0 and not (raw_score.get("beatmap") and raw_score.get("beatmapset")):
+            try:
+                bm = await PPYapiv2.get_beatmap_info(bid)
+                if isinstance(bm, dict):
+                    raw_score["beatmap"] = bm
+                    raw_score["beatmapset"] = bm.get("beatmapset") or {}
+            except Exception as exc:
+                logger.warning("lookup_score_for_render beatmap fetch failed bid=%s: %s", bid, exc)
+        doc = build_render_task_doc(raw_score, pool_source="manual", is_verified=False)
+        doc.pop("_id", None)
+        return doc, "db:score"
+
+    try:
+        raw_score = await PPYapiv2.get_score_by_id(sid)
+    except PPYapiv2.ScoreNotFound:
+        return None, "not_found"
+    if not isinstance(raw_score, dict):
+        return None, "not_found"
+
+    raw_score = dict(raw_score)
+    raw_score["id"] = int(raw_score.get("id") or sid)
+    bid = int(raw_score.get("beatmap_id") or (raw_score.get("beatmap") or {}).get("id") or 0)
+    if bid > 0 and (not raw_score.get("beatmap") or not raw_score.get("beatmapset")):
+        try:
+            bm = await PPYapiv2.get_beatmap_info(bid)
+            if isinstance(bm, dict):
+                raw_score["beatmap"] = raw_score.get("beatmap") or bm
+                raw_score["beatmapset"] = raw_score.get("beatmapset") or bm.get("beatmapset") or {}
+        except Exception as exc:
+            logger.warning("lookup_score_for_render api beatmap fetch failed bid=%s: %s", bid, exc)
+    uid = int(raw_score.get("user_id") or (raw_score.get("user") or {}).get("id") or 0)
+    if uid > 0 and not raw_score.get("user"):
+        try:
+            api_user = await PPYapiv2.get_user_info_fromid(uid)
+            if isinstance(api_user, dict):
+                raw_score["user"] = api_user
+        except Exception as exc:
+            logger.warning("lookup_score_for_render api user fetch failed uid=%s: %s", uid, exc)
+
+    doc = build_render_task_doc(raw_score, pool_source="manual", is_verified=False)
+    doc.pop("_id", None)
+    return doc, "osu_api"
 
 
 def get_render_queue_status(limit: int = 20) -> dict:

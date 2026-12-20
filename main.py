@@ -29,6 +29,7 @@ from ATRIlib.Manager.RenderQueueManager import (
     get_render_queue_status,
     get_watermark,
     heartbeat_render_task,
+    lookup_score_for_render,
     reclaim_expired_render_tasks,
     register_wake_url,
     requeue_task,
@@ -893,6 +894,17 @@ async def render_watermark_update(body: WatermarkPatchBody):
         raise HTTPException(status_code=400, detail=f"Invalid watermark value: {e}")
     wm.pop("_id", None)
     return JSONResponse(wm)
+
+
+@app.get("/render/score/{score_id}", dependencies=[Depends(_verify_render_token)])
+async def render_score_lookup(score_id: int):
+    try:
+        task, source = await lookup_score_for_render(score_id)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"score {score_id} not found")
+    return JSONResponse({"source": source, "task": task})
 
 
 @app.get("/render/replay/{score_id}", dependencies=[Depends(_verify_render_token)])

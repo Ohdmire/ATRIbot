@@ -30,6 +30,14 @@ class UserNotFound(Exception):
         self.key = key
         super().__init__(f"user not found: {key}")
 
+
+class ScoreNotFound(Exception):
+    """osu API 返回 404：成绩不存在。"""
+
+    def __init__(self, score_id):
+        self.score_id = score_id
+        super().__init__(f"score not found: {score_id}")
+
 def rate_limited(retries=3, delay=1, backoff=1):
     """
     Retry decorator with exponential backoff and rate limiting for async functions.
@@ -49,7 +57,7 @@ def rate_limited(retries=3, delay=1, backoff=1):
                 while attempt < retries:
                     try:
                         return await func(*args, **kwargs)
-                    except UserNotFound:
+                    except (UserNotFound, ScoreNotFound):
                         raise
                     except Exception as e:
                         if attempt == retries - 1:
@@ -149,6 +157,29 @@ async def get_user_recentscore_info_stable(user_id):
         async with session.get(url, headers=headers) as response:
             data = await response.json()
             return data
+
+@rate_limited(retries=3, delay=2, backoff=1)
+async def get_score_by_id(score_id: int) -> dict:
+    sid = int(score_id)
+    urls = (
+        f"https://osu.ppy.sh/api/v2/scores/{sid}",
+        f"https://osu.ppy.sh/api/v2/scores/osu/{sid}",
+    )
+    async with aiohttp.ClientSession() as session:
+        for idx, url in enumerate(urls):
+            async with session.get(url, headers=headers) as response:
+                if response.status == 404:
+                    if idx == 0:
+                        continue
+                    raise ScoreNotFound(sid)
+                if response.status != 200:
+                    text = await response.text()
+                    raise RuntimeError(
+                        f"osu score API failed: HTTP {response.status} {text[:200]}"
+                    )
+                return await response.json()
+    raise ScoreNotFound(sid)
+
 
 @rate_limited()
 async def get_beatmap_info(beatmap_id):
