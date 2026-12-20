@@ -279,7 +279,7 @@ class TestRenderPipeline(unittest.TestCase):
         self.assertEqual(len(u_doc["updated_at"]), 20)
         self.assertNotIn("updated_date", u_doc)
 
-        # seed cn1000 entry to confirm update_db_bp mirrors UTC bp_updated_at (no *_date field)
+        # seed cn1000 entry to confirm update_db_bp only writes unified bp.updated_at
         self.db_cn1000.collection.insert_one({"user_id": 1001, "active": True, "country_rank": 10})
         raw_bp = {"bps": [1]}
         mongo_mod.update_db_bp(1001, raw_bp)
@@ -288,14 +288,15 @@ class TestRenderPipeline(unittest.TestCase):
         cn_doc = self.db_cn1000.find_one({"user_id": 1001})
         self.assertTrue(bp_doc["updated_at"].endswith("Z"))
         self.assertNotIn("updated_date", bp_doc)
-        self.assertTrue(cn_doc["bp_updated_at"].endswith("Z"))
+        self.assertNotIn("bp_updated_at", cn_doc)
         self.assertNotIn("bp_updated_date", cn_doc)
 
         # bind verify preserved on same user_id, reset on different user_id
-        mongo_mod.update_db_bind(123456, {"id": 1001}, verify=True, verified_osu_id=1001, verified_at="2026-12-20T00:00:00Z")
+        mongo_mod.update_db_bind(123456, {"id": 1001}, verify=True, verified_osu_id=1001)
         b_doc = self.db_bind.find_one({"id": 123456})
         self.assertTrue(b_doc["verify"])
         self.assertTrue(b_doc["updated_at"].endswith("Z"))
+        self.assertNotIn("verified_at", b_doc)
         mongo_mod.update_db_bind(123456, {"id": 1001})
         self.assertTrue(self.db_bind.find_one({"id": 123456})["verify"])
         mongo_mod.update_db_bind(123456, {"id": 2002})
@@ -347,12 +348,15 @@ class TestRenderPipeline(unittest.TestCase):
         self.assertEqual(summary_b["mode"], "boundary")
         self.assertTrue(self.db_cn1000.find_one({"user_id": 1050})["active"])
         self.assertFalse(self.db_cn1000.find_one({"user_id": 1000})["active"])
-        self.assertEqual(self.db_watermark.find_one({"_id": "global"})["cn1000_pp"], 9001.0)
-        # Preserve bp_updated_at (strict UTC Z) of user 10, no *_date fields stored
+        wm_doc = self.db_watermark.find_one({"_id": "global"})
+        self.assertEqual(wm_doc["cn1000_pp"], 9001.0)
+        self.assertTrue(wm_doc["updated_at"].endswith("Z"))
+        self.assertNotIn("cn1000_rank_updated_at", wm_doc)
+        # Strict unified timestamp field: only updated_at on cn1000
         cn10 = self.db_cn1000.find_one({"user_id": 10})
-        self.assertTrue(cn10["bp_updated_at"].endswith("Z"))
-        self.assertNotIn("bp_updated_date", cn10)
-        self.assertNotIn("rank_updated_date", cn10)
+        self.assertTrue(cn10["updated_at"].endswith("Z"))
+        for bad_key in ("bp_updated_at", "bp_updated_date", "rank_updated_at", "rank_updated_date", "dropped_at"):
+            self.assertNotIn(bad_key, cn10)
 
     def test_enqueue_date_watermark_dedup_and_state_transitions(self):
         import ATRIlib.Manager.RenderQueueManager as rq_mod
@@ -406,8 +410,9 @@ class TestRenderPipeline(unittest.TestCase):
         task, reason = rq_mod.claim_render_task("gpu-1")
         self.assertEqual(reason, "claimed")
         self.assertEqual(task["_id"], 105)
-        self.assertTrue(task["claimed_at"].endswith("Z"))
+        self.assertTrue(task["updated_at"].endswith("Z"))
         self.assertTrue(task["lease_until"].endswith("Z"))
+        self.assertNotIn("claimed_at", task)
 
         # max_rendering enforced
         task2, reason2 = rq_mod.claim_render_task("gpu-2")
@@ -417,7 +422,9 @@ class TestRenderPipeline(unittest.TestCase):
         # Complete moves rendering -> done
         done = rq_mod.complete_render_task(105, {"bvid": "BV1TEST000001"})
         self.assertEqual(done["bvid"], "BV1TEST000001")
-        self.assertTrue(done["completed_at"].endswith("Z"))
+        self.assertTrue(done["updated_at"].endswith("Z"))
+        self.assertNotIn("completed_at", done)
+        self.assertNotIn("claimed_at", done)
         self.assertIsNone(self.db_rendering.find_one({"_id": 105}))
         self.assertIsNotNone(self.db_done.find_one({"_id": 105}))
 
@@ -433,7 +440,10 @@ class TestRenderPipeline(unittest.TestCase):
         self.db_rendering.collection.update_one({"_id": 104}, {"$set": {"lease_until": past}})
         res2 = rq_mod.reclaim_expired_render_tasks()
         self.assertEqual(res2["skipped"], 1)
-        self.assertIsNotNone(self.db_skip.find_one({"_id": 104}))
+        skip104 = self.db_skip.find_one({"_id": 104})
+        self.assertIsNotNone(skip104)
+        self.assertNotIn("skipped_at", skip104)
+        self.assertNotIn("claimed_at", skip104)
 
         # Advance watermark_date rejects scores dated before tomorrow
         tomorrow_str = (now_bj + timedelta(days=1)).strftime("%Y-%m-%d")

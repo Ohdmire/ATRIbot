@@ -119,7 +119,6 @@ def ensure_render_and_cn1000_indexes():
     """为 cn1000、渲染队列及增量更新字段建立索引。"""
     db_cn1000.collection.create_index("user_id", unique=True)
     db_cn1000.collection.create_index([("active", 1), ("country_rank", 1)])
-    db_cn1000.collection.create_index("bp_updated_at")
     db_bp.collection.create_index([("id", 1), ("updated_at", 1)])
     db_user.collection.create_index([("id", 1), ("updated_at", 1)])
     db_bind.collection.create_index([("user_id", 1), ("verify", 1)])
@@ -208,20 +207,10 @@ def update_db_bp(user_id, bpdata):
         {"$set": doc},  # 插入的数据
         upsert=True  # 如果不存在则插入
     )
-    # 如果该玩家在 cn1000 表中，顺手回写 BP 更新时间，避免后续重复拉取
-    db_cn1000.collection.update_one(
-        {"user_id": user_id},
-        {
-            "$set": {
-                "bp_updated_at": now_iso,
-                "updated_at": now_iso,
-            }
-        },
-    )
 
 
 # 写入绑定信息
-def update_db_bind(qq_id, userdata, verify=None, verified_osu_id=None, verified_at=None):
+def update_db_bind(qq_id, userdata, verify=None, verified_osu_id=None):
     now_iso = utc_now_iso()
     existing = db_bind.find_one({"id": qq_id})
     update_doc = {
@@ -232,11 +221,9 @@ def update_db_bind(qq_id, userdata, verify=None, verified_osu_id=None, verified_
     if verify is not None:
         update_doc["verify"] = bool(verify)
         update_doc["verified_osu_id"] = verified_osu_id
-        update_doc["verified_at"] = verified_at
     elif existing is None or existing.get("user_id") != userdata["id"]:
         update_doc["verify"] = False
         update_doc["verified_osu_id"] = None
-        update_doc["verified_at"] = None
 
     db_bind.update(
         {"id": qq_id},  # 查询条件

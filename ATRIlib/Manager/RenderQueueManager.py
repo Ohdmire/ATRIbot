@@ -32,7 +32,6 @@ _ALLOWED_WATERMARK_KEYS = (
     "watermark_date",
     "cn1000_pp",
     "cn1000_user_id",
-    "cn1000_rank_updated_at",
     "max_rendering",
     "lease_seconds",
     "max_attempts",
@@ -387,7 +386,6 @@ def check_and_enqueue_bp1(
             **task_doc,
             "skip_reason": "no_replay",
             "error_detail": "score has_replay=false",
-            "skipped_at": now_iso,
             "updated_at": now_iso,
         }
         try:
@@ -427,7 +425,6 @@ def claim_render_task(worker_id: str) -> tuple[Optional[dict], str]:
     rendering_doc = {
         **doc,
         "worker_id": worker_id,
-        "claimed_at": now_iso,
         "lease_until": lease_until,
         "attempts": int(doc.get("attempts", 0)) + 1,
         "updated_at": now_iso,
@@ -480,7 +477,6 @@ def complete_render_task(score_id: int, payload: Optional[dict] = None) -> Optio
     now_iso = utc_now_iso()
     done_doc = {
         **doc,
-        "completed_at": now_iso,
         "updated_at": now_iso,
         "bvid": payload.get("bvid"),
         "aid": payload.get("aid"),
@@ -519,7 +515,6 @@ def skip_render_task(
         "skip_reason": skip_reason,
         "error_detail": error_detail,
         "worker_id": worker_id or doc.get("worker_id"),
-        "skipped_at": now_iso,
         "updated_at": now_iso,
     }
     skip_doc.pop("lease_until", None)
@@ -558,7 +553,6 @@ def reclaim_expired_render_tasks() -> dict:
                 **doc,
                 "skip_reason": "lease_expired_max_retries",
                 "error_detail": f"exceeded max_attempts={max_attempts}",
-                "skipped_at": now_iso,
                 "updated_at": now_iso,
             }
             skip_doc.pop("lease_until", None)
@@ -569,7 +563,7 @@ def reclaim_expired_render_tasks() -> dict:
             skipped += 1
         else:
             retry_doc = {**doc, "updated_at": now_iso}
-            for k in ("worker_id", "lease_until", "claimed_at", "progress"):
+            for k in ("worker_id", "lease_until", "progress"):
                 retry_doc.pop(k, None)
             try:
                 db_render_pending.collection.insert_one(retry_doc)
@@ -588,7 +582,7 @@ def requeue_task(score_id: int) -> Optional[dict]:
         return None
     now_iso = utc_now_iso()
     pending_doc = {**doc, "attempts": 0, "updated_at": now_iso}
-    for k in ("skip_reason", "error_detail", "skipped_at", "worker_id", "lease_until", "claimed_at"):
+    for k in ("skip_reason", "error_detail", "worker_id", "lease_until"):
         pending_doc.pop(k, None)
     try:
         db_render_pending.collection.insert_one(pending_doc)

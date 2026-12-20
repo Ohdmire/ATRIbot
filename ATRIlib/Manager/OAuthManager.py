@@ -134,7 +134,6 @@ async def handle_osu_oauth_callback(
         me_data,
         verify=True,
         verified_osu_id=osu_id,
-        verified_at=now_iso,
     )
 
     return {
@@ -142,5 +141,5 @@ async def handle_osu_oauth_callback(
         "user_id": osu_id,
         "username": me_data.get("username") or "",
         "verify": True,
-        "verified_at": now_iso,
+        "updated_at": now_iso,
     }

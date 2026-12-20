@@ -88,8 +88,6 @@ async def sync_cn1000(
                             "$set": {
                                 **entry,
                                 "active": True,
-                                "dropped_at": None,
-                                "rank_updated_at": now_iso,
                                 "updated_at": now_iso,
                             }
                         },
@@ -109,8 +107,6 @@ async def sync_cn1000(
                                 "country_rank": entry["country_rank"],
                                 "pp": entry["pp"],
                                 "active": False,
-                                "dropped_at": now_iso,
-                                "rank_updated_at": now_iso,
                                 "updated_at": now_iso,
                             }
                         },
@@ -136,7 +132,6 @@ async def sync_cn1000(
             {
                 "$set": {
                     "active": False,
-                    "dropped_at": now_iso,
                     "updated_at": now_iso,
                 }
             },
@@ -149,7 +144,6 @@ async def sync_cn1000(
             "$set": {
                 "cn1000_pp": float(cn1000_pp),
                 "cn1000_user_id": cn1000_user_id,
-                "cn1000_rank_updated_at": now_iso,
                 "updated_at": now_iso,
             }
         },
@@ -174,34 +168,20 @@ async def sync_cn1000(
 def get_remaining_cn1000_user_ids_for_bp(
     today_str: Optional[str] = None, force: bool = False
 ) -> list[int]:
-    """返回今日(UTC+8)尚未更新 BP 的 CN#1000 活跃玩家 ID（基于库内 UTC updated_at 换算判断）。"""
-    cutoff_utc = beijing_day_start_utc(today_str)
-
+    """返回今日(UTC+8)尚未更新 BP 的 CN#1000 活跃玩家 ID（统一以 bp.updated_at 判断）。"""
     docs = list(
         db_cn1000.collection.find(
             {"active": True},
-            {"user_id": 1, "bp_updated_at": 1, "country_rank": 1},
+            {"user_id": 1, "country_rank": 1},
         ).sort("country_rank", 1)
     )
+    all_ids = [int(d["user_id"]) for d in docs if d.get("user_id")]
+    if force or not all_ids:
+        return all_ids
 
-    if force:
-        return [int(d["user_id"]) for d in docs if d.get("user_id")]
-
-    candidates = []
-    for d in docs:
-        uid = d.get("user_id")
-        if not uid:
-            continue
-        bp_dt = parse_api_utc(d.get("bp_updated_at"))
-        if bp_dt is not None and bp_dt >= cutoff_utc:
-            continue
-        candidates.append(int(uid))
-
-    if not candidates:
-        return []
-
+    cutoff_utc = beijing_day_start_utc(today_str)
     already_updated_cursor = db_bp.collection.find(
-        {"id": {"$in": candidates}},
+        {"id": {"$in": all_ids}},
         {"id": 1, "updated_at": 1},
     )
     already_updated = set()
@@ -210,4 +190,4 @@ def get_remaining_cn1000_user_ids_for_bp(
         upd_dt = parse_api_utc(d.get("updated_at"))
         if uid and upd_dt is not None and upd_dt >= cutoff_utc:
             already_updated.add(int(uid))
-    return [uid for uid in candidates if uid not in already_updated]
+    return [uid for uid in all_ids if uid not in already_updated]
