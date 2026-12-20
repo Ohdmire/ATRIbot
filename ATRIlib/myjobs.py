@@ -40,10 +40,11 @@ def throttle(seconds=300):
     return decorator
 
 from ATRIlib.TASKS.Jobs import multi_update_users_info_async,multi_update_users_bps_async
-from ATRIlib.DB.Mongodb import db_bind,db_user
+from ATRIlib.DB.Mongodb import beijing_now_iso_and_date, db_bind, db_bp, db_user
 from ATRIlib.DB.pipeline_compress_score import remove_non_max_score_docs
 from ATRIlib.DB.pipeline_shiftdatabase import pipeline_shiftdatabase
 from ATRIlib.DB.pipeline_getgroupusers import get_group_users_id_list
+from ATRIlib.Manager.CN1000Manager import get_remaining_cn1000_user_ids_for_bp, sync_cn1000
 
 import datetime
 
@@ -75,28 +76,81 @@ async def job_update_all_user_bp():
 
 # 更新所有绑定用户信息
 @throttle()
-async def job_update_all_bind_user_info():
-    all_bind_users = db_bind.find('')
+async def job_update_all_bind_user_info(force=False):
+    all_bind_users = db_bind.find({})
     users_id_list = list(
         dict.fromkeys(i['user_id'] for i in all_bind_users if i.get('user_id'))
     )
 
-    raw = await multi_update_users_info_async(users_id_list)
+    skipped = 0
+    if not force and users_id_list:
+        _, today_str = beijing_now_iso_and_date()
+        updated_ids = {
+            int(d['id'])
+            for d in db_user.collection.find(
+                {'id': {'$in': users_id_list}, 'updated_date': today_str},
+                {'id': 1},
+            )
+            if d.get('id')
+        }
+        pending_ids = [uid for uid in users_id_list if uid not in updated_ids]
+        skipped = len(users_id_list) - len(pending_ids)
+        users_id_list = pending_ids
 
+    if not users_id_list:
+        return f'共遍历0个用户info\n跳过今日已更新{skipped}个'
+
+    raw = await multi_update_users_info_async(users_id_list)
+    if skipped:
+        raw += f'\n跳过今日已更新{skipped}个'
     return raw
 
-# 更新所有绑定用户bps
-@throttle()
-async def job_update_all_bind_user_bps():
-    all_bind_users = db_bind.find('')
-    users_id_list = []
 
-    for i in all_bind_users:
-        users_id_list.append(i['user_id'])
+# 更新所有绑定用户bps（优先更新 bind 用户，自动跳过今日已更新用户）
+@throttle()
+async def job_update_all_bind_user_bps(force=False):
+    all_bind_users = db_bind.find({})
+    users_id_list = list(
+        dict.fromkeys(i['user_id'] for i in all_bind_users if i.get('user_id'))
+    )
+
+    skipped = 0
+    if not force and users_id_list:
+        _, today_str = beijing_now_iso_and_date()
+        updated_ids = {
+            int(d['id'])
+            for d in db_bp.collection.find(
+                {'id': {'$in': users_id_list}, 'updated_date': today_str},
+                {'id': 1},
+            )
+            if d.get('id')
+        }
+        pending_ids = [uid for uid in users_id_list if uid not in updated_ids]
+        skipped = len(users_id_list) - len(pending_ids)
+        users_id_list = pending_ids
+
+    if not users_id_list:
+        return f'共遍历0个用户bp\n跳过今日已更新{skipped}个'
 
     raw = await multi_update_users_bps_async(users_id_list)
-
+    if skipped:
+        raw += f'\n跳过今日已更新{skipped}个'
     return raw
+
+
+# 增量补刷剩余 CN#1000 玩家 BPs（自动跳过 bind 阶段或今日已更新玩家）
+@throttle()
+async def job_update_cn1000_remaining_bps(force=False):
+    remaining_ids = get_remaining_cn1000_user_ids_for_bp(force=force)
+    if not remaining_ids:
+        return 'CN#1000 剩余待更新用户为 0 个'
+    raw = await multi_update_users_bps_async(remaining_ids)
+    return f'[CN1000增量] {raw}'
+
+
+# 同步 CN#1000 榜单（默认滚页校准 #1000 边界）
+async def job_sync_cn1000(full_refresh=False):
+    return await sync_cn1000(full_refresh=full_refresh)
 
 # 更新群里用户的bps
 @throttle()

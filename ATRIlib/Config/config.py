@@ -11,6 +11,13 @@ deepseek_key = os.getenv('DEEPSEEK_KEY')
 pppclientid = os.getenv('PPP_CLIENT_ID')
 pppclientsecret = os.getenv('PPP_CLIENT_SECRET')
 osu_token = os.getenv('OSU_TOKEN')
+osu_oauth_client_id = os.getenv('OSU_OAUTH_CLIENT_ID') or osuclientid
+osu_oauth_client_secret = os.getenv('OSU_OAUTH_CLIENT_SECRET') or osuclientsecret
+osu_oauth_redirect_uri = os.getenv('OSU_OAUTH_REDIRECT_URI', '')
+render_api_token = os.getenv('RENDER_API_TOKEN', '')
+oauth_public_host = os.getenv('OAUTH_PUBLIC_HOST', '127.0.0.1')
+oauth_public_port = int(os.getenv('OAUTH_PUBLIC_PORT', '8009') or '0')
+studio_wake_urls = [u.strip() for u in os.getenv('STUDIO_WAKE_URLS', '').split(',') if u.strip()]
 
 
 def _get_bool_env(name, default=False):

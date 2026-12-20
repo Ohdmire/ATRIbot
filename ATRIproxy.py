@@ -51,10 +51,12 @@ from ATRIlib.most_played import get_most_played
 from ATRIlib.myjobs import (
     job_compress_score_database,
     job_shift_database,
+    job_sync_cn1000,
     job_update_all_bind_user_bps,
     job_update_all_bind_user_info,
     job_update_all_user_bp,
     job_update_all_user_info,
+    job_update_cn1000_remaining_bps,
     job_update_group_user_bps,
     job_update_group_user_info,
 )
@@ -1043,9 +1045,9 @@ async def format_activity(group_id, group_member_list):
     return raw
 
 
-async def format_job_update_all_bind_users_info():
+async def format_job_update_all_bind_users_info(force=False):
 
-    raw = await job_update_all_bind_user_info()
+    raw = await job_update_all_bind_user_info(force=force)
 
     return raw
 
@@ -1064,9 +1066,23 @@ async def format_job_update_all_users_bp():
     return raw
 
 
-async def format_job_update_all_bind_users_bp():
+async def format_job_update_all_bind_users_bp(force=False):
 
-    raw = await job_update_all_bind_user_bps()
+    raw = await job_update_all_bind_user_bps(force=force)
+
+    return raw
+
+
+async def format_job_update_cn1000_remaining_bp(force=False):
+
+    raw = await job_update_cn1000_remaining_bps(force=force)
+
+    return raw
+
+
+async def format_job_sync_cn1000(full_refresh=False):
+
+    raw = await job_sync_cn1000(full_refresh=full_refresh)
 
     return raw
 
@@ -1095,3 +1111,23 @@ def format_bind(qq_id, osuname):
     raw = update_bind_info(qq_id, osuname)
 
     return raw
+
+
+async def format_check_my_bp1(qq_id):
+    from ATRIlib.Manager.RenderQueueManager import manual_check_user_bp1
+
+    res = await manual_check_user_bp1(int(qq_id))
+    return res["message"]
+
+
+async def format_qq_verify(qq_id):
+    from ATRIlib.DB.Mongodb import db_bind
+    from ATRIlib.Manager.OAuthManager import create_osu_oauth_login
+
+    bind = db_bind.find_one({"id": int(qq_id)})
+    if not bind or not bind.get("user_id"):
+        return "未找到绑定记录，请先绑定 osu! 账号后再认证。"
+    if bind.get("verify"):
+        return f"你已完成 osu! 官方认证（uid: {bind.get('verified_osu_id') or bind.get('user_id')}）"
+    login = create_osu_oauth_login(int(qq_id))
+    return f"请打开以下链接完成 osu! 官方认证（10分钟内有效）：\n{login['auth_url']}"

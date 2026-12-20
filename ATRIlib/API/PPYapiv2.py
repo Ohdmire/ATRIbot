@@ -3,6 +3,7 @@ import aiohttp
 import asyncio
 import functools
 import logging
+from urllib.parse import urlencode
 from ATRIlib.Config.config import osuclientid, osuclientsecret
 
 # Configure logging
@@ -233,4 +234,65 @@ async def get_news_post(slug):
     async with aiohttp.ClientSession() as session:
         async with session.get(url, headers=headers) as response:
             data = await response.json()
+            return data
+
+
+@rate_limited()
+async def get_country_rankings(country="CN", page=1, mode="osu", ranking_type="performance"):
+    url = f'https://osu.ppy.sh/api/v2/rankings/{mode}/{ranking_type}'
+    params = {
+        'country': country,
+        'filter': 'all',
+        'cursor[page]': page,
+    }
+
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url, headers=headers, params=params) as response:
+            if response.status != 200:
+                text = await response.text()
+                raise RuntimeError(
+                    f"osu rankings API failed: HTTP {response.status} {text[:200]}"
+                )
+            return await response.json()
+
+
+def build_osu_oauth_authorize_url(state, client_id, redirect_uri, scope="identify") -> str:
+    params = urlencode({
+        'client_id': client_id,
+        'redirect_uri': redirect_uri,
+        'response_type': 'code',
+        'scope': scope,
+        'state': state,
+    })
+    return f'https://osu.ppy.sh/oauth/authorize?{params}'
+
+
+async def exchange_osu_oauth_code(code, client_id, client_secret, redirect_uri) -> dict:
+    url = 'https://osu.ppy.sh/oauth/token'
+    payload = {
+        'client_id': client_id,
+        'client_secret': client_secret,
+        'code': code,
+        'grant_type': 'authorization_code',
+        'redirect_uri': redirect_uri,
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.post(url, data=payload, timeout=aiohttp.ClientTimeout(total=20)) as response:
+            data = await response.json(content_type=None)
+            if response.status != 200 or 'access_token' not in data:
+                raise ValueError(f"OAuth token 换取失败: HTTP {response.status} {data}")
+            return data
+
+
+async def get_oauth_me_osu(access_token: str) -> dict:
+    url = 'https://osu.ppy.sh/api/v2/me/osu'
+    oauth_headers = {
+        'Authorization': f'Bearer {access_token}',
+        'x-api-version': '20240529',
+    }
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url, headers=oauth_headers, timeout=aiohttp.ClientTimeout(total=20)) as response:
+            data = await response.json(content_type=None)
+            if response.status != 200 or 'id' not in data:
+                raise ValueError(f"获取 OAuth 用户信息失败: HTTP {response.status} {data}")
             return data

@@ -1,3 +1,5 @@
+import logging
+
 from ATRIlib.DB.Mongodb import (
     bulk_update_db_score,
     update_db_bind,
@@ -5,7 +7,9 @@ from ATRIlib.DB.Mongodb import (
     update_db_user,
     update_db_user_daily,
 )
-from ATRIlib.DB.Mongodb import db_score,db_bp
+from ATRIlib.DB.Mongodb import db_score, db_bp
+
+logger = logging.getLogger(__name__)
 # 更新用户信息
 def update_user(userdata, record_daily=False):
 
@@ -20,7 +24,9 @@ def update_bind(qq_id, userdata):
 
 
 # 更新用户bp
-def update_bp(bpdatas):
+def update_bp(bpdatas, run_bp1_hook: bool = True):
+    if not bpdatas:
+        return None
     user_id = bpdatas[0]['user']['id']
     # 使用列表推导式构建数据
     processed_bps = [{
@@ -51,8 +57,19 @@ def update_bp(bpdatas):
     # 批量更新 score 表
     bulk_update_db_score(processed_bps)
 
-    # 更新 user 表中的 BP 数据
+    # 更新 bp 表中的 BP 数据（并写入 updated_at / updated_date，同时回写 cn1000）
     update_db_bp(user_id, final_bp_data)
+
+    # 顺带检查 BP1 是否进入渲染队列（零额外 API 请求，失败不影响主流程）
+    if run_bp1_hook:
+        try:
+            from ATRIlib.Manager.RenderQueueManager import check_and_enqueue_bp1
+
+            enqueue_res = check_and_enqueue_bp1(bpdatas[0])
+            if enqueue_res.get("action") in ("enqueued", "skipped", "deferred"):
+                logger.info("BP1 render hook user=%s result=%s", user_id, enqueue_res)
+        except Exception as exc:
+            logger.warning("BP1 render hook failed for user=%s: %s", user_id, exc)
 
     return final_bp_data
 

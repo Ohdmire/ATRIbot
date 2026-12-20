@@ -1,0 +1,806 @@
+import asyncio
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
+from typing import Awaitable, Callable, Optional
+
+from pymongo.errors import DuplicateKeyError
+
+from ATRIlib.Config import config as app_config
+from ATRIlib.DB.Mongodb import (
+    BEIJING_TZ,
+    beijing_now,
+    beijing_now_iso_and_date,
+    db_bind,
+    db_cn1000,
+    db_render_done,
+    db_render_pending,
+    db_render_rendering,
+    db_render_skip,
+    db_render_watermark,
+    db_user,
+)
+
+logger = logging.getLogger(__name__)
+_registered_wake_urls: set[str] = set()
+
+_ALLOWED_WATERMARK_KEYS = (
+    "_id",
+    "watermark_date",
+    "cn1000_pp",
+    "cn1000_user_id",
+    "cn1000_rank_updated_at",
+    "max_rendering",
+    "lease_seconds",
+    "max_attempts",
+    "updated_at",
+)
+
+
+def _validate_date_str(value: str) -> str:
+    text = str(value).strip()
+    datetime.strptime(text, "%Y-%m-%d")
+    return text
+
+
+def _default_watermark() -> dict:
+    now_iso, today_str = beijing_now_iso_and_date()
+    return {
+        "_id": "global",
+        "watermark_date": today_str,
+        "cn1000_pp": 0.0,
+        "max_rendering": 4,
+        "lease_seconds": 1800,
+        "max_attempts": 3,
+        "updated_at": now_iso,
+    }
+
+
+MUTABLE_WATERMARK_FIELDS = {
+    "watermark_date": _validate_date_str,
+    "max_rendering": int,
+    "lease_seconds": int,
+    "max_attempts": int,
+}
+
+
+def _parse_iso_to_bj(value) -> Optional[datetime]:
+    """将 UTC / 带时区 ISO 字符串或 datetime 统一转换为 UTC+8（naive 默认为 UTC）。"""
+    if not value:
+        return None
+    try:
+        if isinstance(value, datetime):
+            dt = value
+        else:
+            dt = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(BEIJING_TZ)
+    except Exception:
+        return None
+
+
+def _normalize_mods(mods) -> list[str]:
+    result = []
+    for m in mods or []:
+        if isinstance(m, str):
+            result.append(m.upper())
+        elif isinstance(m, dict) and m.get("acronym"):
+            result.append(str(m["acronym"]).upper())
+    return result
+
+
+def get_watermark() -> dict:
+    defaults = _default_watermark()
+    doc = db_render_watermark.collection.find_one({"_id": "global"})
+    if not doc:
+        db_render_watermark.collection.update_one(
+            {"_id": "global"},
+            {"$setOnInsert": {k: v for k, v in defaults.items() if k != "_id"}},
+            upsert=True,
+        )
+        return defaults
+    merged = dict(defaults)
+    for key in _ALLOWED_WATERMARK_KEYS:
+        if key in doc and doc[key] is not None:
+            merged[key] = doc[key]
+    return merged
+
+
+def update_watermark(patch: dict) -> dict:
+    updates = {}
+    for key, caster in MUTABLE_WATERMARK_FIELDS.items():
+        if key in patch and patch[key] is not None:
+            updates[key] = caster(patch[key])
+    now_iso, _ = beijing_now_iso_and_date()
+    updates["updated_at"] = now_iso
+    defaults = _default_watermark()
+    db_render_watermark.collection.update_one(
+        {"_id": "global"},
+        {
+            "$set": updates,
+            "$setOnInsert": {k: v for k, v in defaults.items() if k not in updates and k != "_id"},
+        },
+        upsert=True,
+    )
+    return get_watermark()
+
+
+def advance_watermark_date(target_date: Optional[str] = None) -> dict:
+    """将日期水位线单调推进到 target_date（默认为今天北京日期）。"""
+    if target_date is None:
+        _, target_date = beijing_now_iso_and_date()
+    else:
+        target_date = _validate_date_str(target_date)
+    wm = get_watermark()
+    current = str(wm.get("watermark_date") or "")
+    if not current or current < target_date:
+        return update_watermark({"watermark_date": target_date})
+    return wm
+
+
+def register_wake_url(wake_url: Optional[str]):
+    if not wake_url:
+        return
+    text = str(wake_url).strip()
+    if text.startswith(("http://", "https://")):
+        _registered_wake_urls.add(text)
+
+
+def _send_wake_sync(urls: list[str], score_id: Optional[int], token: str):
+    import requests
+
+    headers = {"X-Render-Token": token} if token else {}
+    payload = {"score_id": int(score_id) if score_id is not None else None}
+    for url in urls:
+        try:
+            requests.post(url, json=payload, headers=headers, timeout=3)
+        except Exception as exc:
+            logger.debug("Wake push failed for %s: %s", url, exc)
+
+
+def notify_studios_wake(score_id: Optional[int] = None):
+    """非阻塞主动唤醒所有已配置或已注册的 atri-bili-studio 实例。"""
+    urls = sorted({*getattr(app_config, "studio_wake_urls", []), *_registered_wake_urls})
+    if not urls:
+        return
+    token = getattr(app_config, "render_api_token", "") or ""
+    t = threading.Thread(
+        target=_send_wake_sync,
+        args=(urls, score_id, token),
+        daemon=True,
+    )
+    t.start()
+
+
+def check_user_eligibility(user_id: int, user_total_pp: Optional[float] = None) -> dict:
+    """
+    入队资格校验：
+    - CN#1000 在榜玩家直接具备资格；
+    - 非 CN#1000 玩家必须同时满足 bind.verify == True 且 玩家总 PP > CN#1000 门槛 (cn1000_pp)。
+    """
+    uid = int(user_id)
+    in_cn1000 = db_cn1000.find_one({"user_id": uid, "active": True}) is not None
+    is_verified = db_bind.find_one({"user_id": uid, "verify": True}) is not None
+    if in_cn1000:
+        return {
+            "eligible": True,
+            "pool_source": "cn1000+verified" if is_verified else "cn1000",
+            "is_verified": is_verified,
+            "reason": "ok",
+        }
+    if not is_verified:
+        return {
+            "eligible": False,
+            "pool_source": "",
+            "is_verified": False,
+            "reason": "need_verify",
+        }
+    raw_cn1000_pp = get_watermark().get("cn1000_pp")
+    cn1000_pp = float(raw_cn1000_pp) if raw_cn1000_pp is not None else 0.0
+    if raw_cn1000_pp is None or cn1000_pp <= 0:
+        return {
+            "eligible": False,
+            "pool_source": "",
+            "is_verified": True,
+            "reason": "cn1000_pp_empty",
+            "cn1000_pp": None,
+        }
+    if user_total_pp is None:
+        user_doc = db_user.find_one({"id": uid}) or {}
+        user_total_pp = float((user_doc.get("statistics") or {}).get("pp") or 0.0)
+    total_pp = float(user_total_pp or 0.0)
+    if total_pp <= cn1000_pp:
+        return {
+            "eligible": False,
+            "pool_source": "",
+            "is_verified": True,
+            "reason": "below_cn1000_total_pp",
+            "user_total_pp": total_pp,
+            "cn1000_pp": cn1000_pp,
+        }
+    return {
+        "eligible": True,
+        "pool_source": "verified",
+        "is_verified": True,
+        "reason": "ok",
+        "user_total_pp": total_pp,
+        "cn1000_pp": cn1000_pp,
+    }
+
+
+def is_user_eligible_for_render_pool(user_id: int) -> tuple[bool, str, bool]:
+    res = check_user_eligibility(user_id)
+    return res["eligible"], res["pool_source"], res["is_verified"]
+
+
+def is_score_at_or_after_watermark(ended_at_str: str, watermark_date: str) -> bool:
+    ended_bj = _parse_iso_to_bj(ended_at_str)
+    if ended_bj is None or not watermark_date:
+        return False
+    ended_date = ended_bj.strftime("%Y-%m-%d")
+    return ended_date >= watermark_date
+
+
+def score_exists_anywhere(score_id: int) -> Optional[str]:
+    sid = int(score_id)
+    for name, coll in (
+        ("render_done", db_render_done),
+        ("render_rendering", db_render_rendering),
+        ("render_pending", db_render_pending),
+        ("render_skip", db_render_skip),
+    ):
+        if coll.collection.find_one({"_id": sid}, {"_id": 1}) is not None:
+            return name
+    return None
+
+
+def build_render_task_doc(bp1: dict, pool_source: str, is_verified: bool) -> dict:
+    now_iso, _ = beijing_now_iso_and_date()
+    user = bp1.get("user") or {}
+    beatmap = bp1.get("beatmap") or {}
+    beatmapset = bp1.get("beatmapset") or {}
+    stats = bp1.get("statistics") or {}
+    covers = beatmapset.get("covers") or {}
+
+    score_id = int(bp1["id"])
+    user_id = int(user.get("id") or bp1.get("user_id") or 0)
+    beatmap_id = int(beatmap.get("id") or bp1.get("beatmap_id") or 0)
+    beatmapset_id = int(beatmapset.get("id") or beatmap.get("beatmapset_id") or 0)
+
+    raw_acc = float(bp1.get("accuracy") or 0.0)
+    acc_pct = raw_acc * 100.0 if raw_acc <= 1.0 else raw_acc
+
+    ended_at = bp1.get("ended_at") or bp1.get("created_at") or ""
+    ended_bj = _parse_iso_to_bj(ended_at)
+    ended_at_bj = ended_bj.isoformat() if ended_bj else ""
+    ended_date_bj = ended_bj.strftime("%Y-%m-%d") if ended_bj else ""
+
+    client_mode = "LAZER" if (bp1.get("build_id") or not bp1.get("legacy_score_id")) else "STABLE"
+
+    count_300 = int(stats.get("great", stats.get("count_300", 0)) or 0)
+    count_100 = int(stats.get("ok", stats.get("count_100", 0)) or 0)
+    count_50 = int(stats.get("meh", stats.get("count_50", 0)) or 0)
+    misses = int(stats.get("miss", stats.get("count_miss", 0)) or 0)
+    slider_breaks = int(stats.get("slider_break", stats.get("slider_breaks", 0)) or 0)
+
+    cover_url = (
+        covers.get("cover@2x")
+        or covers.get("cover")
+        or (
+            f"https://assets.ppy.sh/beatmaps/{beatmapset_id}/covers/cover@2x.jpg"
+            if beatmapset_id
+            else ""
+        )
+    )
+    avatar_url = user.get("avatar_url") or (f"https://a.ppy.sh/{user_id}" if user_id else "")
+
+    return {
+        "_id": score_id,
+        "score_id": score_id,
+        "user_id": user_id,
+        "username": user.get("username") or "",
+        "avatar_url": avatar_url,
+        "country_code": user.get("country_code") or "CN",
+        "pool_source": pool_source,
+        "is_verified": bool(is_verified),
+        "priority": 2 if is_verified else 1,
+        "beatmap_id": beatmap_id,
+        "beatmapset_id": beatmapset_id,
+        "checksum": beatmap.get("checksum") or "",
+        "title": beatmapset.get("title") or "",
+        "title_unicode": beatmapset.get("title_unicode") or beatmapset.get("title") or "",
+        "artist": beatmapset.get("artist") or "",
+        "artist_unicode": beatmapset.get("artist_unicode") or beatmapset.get("artist") or "",
+        "version": beatmap.get("version") or "",
+        "creator": beatmapset.get("creator") or "",
+        "status": beatmap.get("status") or beatmapset.get("status") or "",
+        "cover_url": cover_url,
+        "stars": float(beatmap.get("difficulty_rating") or 0.0),
+        "cs": float(beatmap.get("cs") or 0.0),
+        "ar": float(beatmap.get("ar") or 0.0),
+        "od": float(beatmap.get("accuracy") or beatmap.get("od") or 0.0),
+        "hp": float(beatmap.get("drain") or beatmap.get("hp") or 0.0),
+        "bpm": float(beatmap.get("bpm") or beatmapset.get("bpm") or 0.0),
+        "length_sec": int(beatmap.get("total_length") or 0),
+        "map_max_combo": int(beatmap.get("max_combo") or 0),
+        "pp": float(bp1.get("pp") or 0.0),
+        "accuracy": round(acc_pct, 4),
+        "max_combo": int(bp1.get("max_combo") or 0),
+        "rank": bp1.get("rank") or "",
+        "mods": _normalize_mods(bp1.get("mods")),
+        "statistics": {
+            "count_300": count_300,
+            "count_100": count_100,
+            "count_50": count_50,
+            "misses": misses,
+            "slider_breaks": slider_breaks,
+        },
+        "client_mode": client_mode,
+        "has_replay": bool(bp1.get("has_replay", bp1.get("replay", False))),
+        "ended_at": ended_at,
+        "ended_at_bj": ended_at_bj,
+        "ended_date_bj": ended_date_bj,
+        "attempts": 0,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+
+
+def check_and_enqueue_bp1(
+    bp1: dict,
+    now_bj: Optional[datetime] = None,
+    user_total_pp: Optional[float] = None,
+) -> dict:
+    """检查玩家 BP1 日期是否 >= watermark_date，按 has_replay 写入 render_pending 或 render_skip。"""
+    if not bp1 or "id" not in bp1:
+        return {"action": "ignored", "reason": "invalid_bp1"}
+
+    user = bp1.get("user") or {}
+    user_id = int(user.get("id") or bp1.get("user_id") or 0)
+    score_id = int(bp1["id"])
+    if not user_id:
+        return {"action": "ignored", "reason": "missing_user_id"}
+
+    if user_total_pp is None:
+        raw_stats = user.get("statistics") or {}
+        if raw_stats.get("pp") is not None:
+            user_total_pp = float(raw_stats["pp"])
+
+    elig = check_user_eligibility(user_id, user_total_pp=user_total_pp)
+    if not elig["eligible"]:
+        action = "failed" if elig["reason"] == "cn1000_pp_empty" else "ignored"
+        return {
+            "action": action,
+            "reason": elig["reason"],
+            "score_id": score_id,
+            **{k: v for k, v in elig.items() if k in ("user_total_pp", "cn1000_pp")},
+        }
+    pool_source = elig["pool_source"]
+    is_verified = elig["is_verified"]
+
+    wm = get_watermark()
+    watermark_date = str(wm.get("watermark_date") or "")
+    ended_at = bp1.get("ended_at") or bp1.get("created_at") or ""
+    if not is_score_at_or_after_watermark(ended_at, watermark_date):
+        return {"action": "ignored", "reason": "below_watermark_date", "score_id": score_id}
+
+    existing_table = score_exists_anywhere(score_id)
+    if existing_table is not None:
+        return {
+            "action": "ignored",
+            "reason": f"duplicate:{existing_table}",
+            "score_id": score_id,
+        }
+
+    task_doc = build_render_task_doc(bp1, pool_source, is_verified)
+    now_iso, _ = beijing_now_iso_and_date()
+
+    if not task_doc["has_replay"]:
+        skip_doc = {
+            **task_doc,
+            "skip_reason": "no_replay",
+            "error_detail": "score has_replay=false",
+            "skipped_at": now_iso,
+            "updated_at": now_iso,
+        }
+        try:
+            db_render_skip.collection.insert_one(skip_doc)
+        except DuplicateKeyError:
+            return {"action": "ignored", "reason": "duplicate:render_skip", "score_id": score_id}
+        return {"action": "skipped", "reason": "no_replay", "score_id": score_id}
+
+    try:
+        db_render_pending.collection.insert_one(task_doc)
+    except DuplicateKeyError:
+        return {"action": "ignored", "reason": "duplicate:render_pending", "score_id": score_id}
+
+    notify_studios_wake(score_id)
+    return {"action": "enqueued", "score_id": score_id, "pool_source": pool_source}
+
+
+def claim_render_task(worker_id: str) -> tuple[Optional[dict], str]:
+    """原子领取渲染任务：render_pending -> render_rendering。"""
+    wm = get_watermark()
+    max_rendering = int(wm.get("max_rendering", 4))
+    current_rendering = db_render_rendering.collection.count_documents({})
+    if current_rendering >= max_rendering:
+        return None, "max_rendering_reached"
+
+    doc = db_render_pending.collection.find_one_and_delete(
+        {},
+        sort=[("priority", -1), ("pp", -1), ("created_at", 1)],
+    )
+    if not doc:
+        return None, "empty"
+
+    now = beijing_now()
+    lease_seconds = int(wm.get("lease_seconds", 1800))
+    lease_until = (now + timedelta(seconds=lease_seconds)).isoformat()
+    rendering_doc = {
+        **doc,
+        "worker_id": worker_id,
+        "claimed_at": now.isoformat(),
+        "lease_until": lease_until,
+        "attempts": int(doc.get("attempts", 0)) + 1,
+        "updated_at": now.isoformat(),
+    }
+    try:
+        db_render_rendering.collection.insert_one(rendering_doc)
+    except Exception:
+        # 回滚到 pending 避免丢任务
+        try:
+            db_render_pending.collection.insert_one(doc)
+        except Exception:
+            pass
+        raise
+
+    return rendering_doc, "claimed"
+
+
+def heartbeat_render_task(
+    score_id: int, worker_id: str, progress: Optional[str] = None
+) -> Optional[dict]:
+    sid = int(score_id)
+    wm = get_watermark()
+    now = beijing_now()
+    lease_until = (now + timedelta(seconds=int(wm.get("lease_seconds", 1800)))).isoformat()
+    updates = {
+        "lease_until": lease_until,
+        "updated_at": now.isoformat(),
+    }
+    if progress is not None:
+        updates["progress"] = progress
+
+    res = db_render_rendering.collection.update_one(
+        {"_id": sid, "worker_id": worker_id},
+        {"$set": updates},
+    )
+    if getattr(res, "matched_count", 0) == 0:
+        return None
+    return db_render_rendering.collection.find_one({"_id": sid})
+
+
+def complete_render_task(score_id: int, payload: Optional[dict] = None) -> Optional[dict]:
+    """原子完成渲染任务：render_rendering -> render_done。"""
+    sid = int(score_id)
+    payload = payload or {}
+    doc = db_render_rendering.collection.find_one_and_delete({"_id": sid})
+    if not doc:
+        existing = db_render_done.collection.find_one({"_id": sid})
+        return existing
+
+    now_iso, _ = beijing_now_iso_and_date()
+    done_doc = {
+        **doc,
+        "completed_at": now_iso,
+        "updated_at": now_iso,
+        "bvid": payload.get("bvid"),
+        "aid": payload.get("aid"),
+        "video_url": payload.get("video_url"),
+        "upload_status": payload.get("upload_status") or "done",
+        "worker_id": payload.get("worker_id") or doc.get("worker_id"),
+        "render_duration_sec": payload.get("render_duration_sec"),
+        "extra": payload.get("extra"),
+    }
+    done_doc.pop("lease_until", None)
+    try:
+        db_render_done.collection.insert_one(done_doc)
+    except DuplicateKeyError:
+        return db_render_done.collection.find_one({"_id": sid})
+    return done_doc
+
+
+def skip_render_task(
+    score_id: int,
+    skip_reason: str,
+    error_detail: str = "",
+    worker_id: Optional[str] = None,
+) -> Optional[dict]:
+    """原子跳过渲染任务：render_rendering/render_pending -> render_skip。"""
+    sid = int(score_id)
+    doc = db_render_rendering.collection.find_one_and_delete({"_id": sid})
+    if not doc:
+        doc = db_render_pending.collection.find_one_and_delete({"_id": sid})
+    if not doc:
+        existing = db_render_skip.collection.find_one({"_id": sid})
+        return existing
+
+    now_iso, _ = beijing_now_iso_and_date()
+    skip_doc = {
+        **doc,
+        "skip_reason": skip_reason,
+        "error_detail": error_detail,
+        "worker_id": worker_id or doc.get("worker_id"),
+        "skipped_at": now_iso,
+        "updated_at": now_iso,
+    }
+    skip_doc.pop("lease_until", None)
+    try:
+        db_render_skip.collection.insert_one(skip_doc)
+    except DuplicateKeyError:
+        return db_render_skip.collection.find_one({"_id": sid})
+    return skip_doc
+
+
+def reclaim_expired_render_tasks() -> dict:
+    """回收租约超时的 render_rendering 任务。"""
+    wm = get_watermark()
+    max_attempts = int(wm.get("max_attempts", 3))
+    now_iso, _ = beijing_now_iso_and_date()
+
+    expired = list(
+        db_render_rendering.collection.find({"lease_until": {"$lt": now_iso}})
+    )
+    requeued = 0
+    skipped = 0
+    for item in expired:
+        doc = db_render_rendering.collection.find_one_and_delete(
+            {"_id": item["_id"], "lease_until": {"$lt": now_iso}}
+        )
+        if not doc:
+            continue
+        attempts = int(doc.get("attempts", 0))
+        if attempts >= max_attempts:
+            skip_doc = {
+                **doc,
+                "skip_reason": "lease_expired_max_retries",
+                "error_detail": f"exceeded max_attempts={max_attempts}",
+                "skipped_at": now_iso,
+                "updated_at": now_iso,
+            }
+            skip_doc.pop("lease_until", None)
+            try:
+                db_render_skip.collection.insert_one(skip_doc)
+            except DuplicateKeyError:
+                pass
+            skipped += 1
+        else:
+            retry_doc = {**doc, "updated_at": now_iso}
+            for k in ("worker_id", "lease_until", "claimed_at", "progress"):
+                retry_doc.pop(k, None)
+            try:
+                db_render_pending.collection.insert_one(retry_doc)
+            except DuplicateKeyError:
+                pass
+            requeued += 1
+
+    return {"checked": len(expired), "requeued": requeued, "skipped": skipped}
+
+
+def requeue_task(score_id: int) -> Optional[dict]:
+    """将 render_skip 中的任务重置并移回 render_pending。"""
+    sid = int(score_id)
+    doc = db_render_skip.collection.find_one_and_delete({"_id": sid})
+    if not doc:
+        return None
+    now_iso, _ = beijing_now_iso_and_date()
+    pending_doc = {**doc, "attempts": 0, "updated_at": now_iso}
+    for k in ("skip_reason", "error_detail", "skipped_at", "worker_id", "lease_until", "claimed_at"):
+        pending_doc.pop(k, None)
+    try:
+        db_render_pending.collection.insert_one(pending_doc)
+    except DuplicateKeyError:
+        return db_render_pending.collection.find_one({"_id": sid})
+    notify_studios_wake(sid)
+    return pending_doc
+
+
+async def manual_check_user_bp1(
+    qq_id: int,
+    fetch_bps_fn: Optional[Callable[[int], Awaitable[list]]] = None,
+    fetch_user_fn: Optional[Callable[[int], Awaitable[dict]]] = None,
+) -> dict:
+    """
+    玩家手动触发检查自己的 BP1：
+    - 非 CN#1000 必须已通过 osu! 官方认证 (bind.verify == True)，且玩家总 PP > CN#1000 总 PP 门槛；
+    - 立即拉取最新用户信息与 BP100，符合日期水位线则直接入队并主动唤醒渲染端。
+    """
+    bind = db_bind.find_one({"id": int(qq_id)})
+    if not bind or not bind.get("user_id"):
+        return {
+            "ok": False,
+            "status": "not_bound",
+            "message": "未找到绑定记录，请先绑定 osu! 账号。",
+        }
+
+    user_id = int(bind["user_id"])
+    in_cn1000 = db_cn1000.find_one({"user_id": user_id, "active": True}) is not None
+    is_verified = bool(bind.get("verify"))
+
+    if not in_cn1000 and not is_verified:
+        auth_url = ""
+        try:
+            from ATRIlib.Manager.OAuthManager import create_osu_oauth_login
+
+            login = create_osu_oauth_login(int(qq_id))
+            auth_url = login.get("auth_url") or ""
+        except Exception as exc:
+            logger.warning("Failed creating OAuth login URL for qq=%s: %s", qq_id, exc)
+        msg = "你当前不在 CN#1000 且未完成 osu! 官方认证。\n请先完成官方认证后再触发 BP1 上传"
+        msg += f"：\n{auth_url}" if auth_url else "（认证链接暂未配置，请联系管理员）。"
+        return {
+            "ok": False,
+            "status": "need_verify",
+            "auth_url": auth_url,
+            "message": msg,
+        }
+
+    from ATRIlib.Manager.UserManager import update_bp, update_user
+
+    user_total_pp: Optional[float] = None
+    if not in_cn1000:
+        if fetch_user_fn is None:
+            from ATRIlib.API.PPYapiv2 import get_user_info_fromid
+
+            fetch_user_fn = get_user_info_fromid
+        userdata = await fetch_user_fn(user_id)
+        if isinstance(userdata, dict) and userdata.get("id"):
+            update_user(userdata)
+            user_total_pp = float((userdata.get("statistics") or {}).get("pp") or 0.0)
+
+        elig = check_user_eligibility(user_id, user_total_pp=user_total_pp)
+        if not elig["eligible"]:
+            if elig["reason"] == "cn1000_pp_empty":
+                return {
+                    "ok": False,
+                    "status": "cn1000_pp_empty",
+                    "message": "上传检查失败：CN 第 1000 名 PP 为空，无法校验门槛。",
+                }
+            if elig["reason"] == "below_cn1000_total_pp":
+                return {
+                    "ok": False,
+                    "status": "below_cn1000_total_pp",
+                    "user_total_pp": elig["user_total_pp"],
+                    "cn1000_pp": elig["cn1000_pp"],
+                    "message": (
+                        f"未满足上传要求：非 CN#1000 玩家总 PP 必须高于 CN#1000 门槛\n"
+                        f"你的总 PP: {elig['user_total_pp']:.2f}pp <= CN#1000: {elig['cn1000_pp']:.2f}pp"
+                    ),
+                }
+
+    if fetch_bps_fn is None:
+        from ATRIlib.API.PPYapiv2 import get_user_best_all_info
+
+        fetch_bps_fn = get_user_best_all_info
+
+    bpdatas = await fetch_bps_fn(user_id)
+    if not bpdatas:
+        return {"ok": False, "status": "no_bp", "message": "未获取到你的 BP 记录。"}
+
+    update_bp(bpdatas, run_bp1_hook=False)
+    bp1 = bpdatas[0]
+    res = check_and_enqueue_bp1(bp1, user_total_pp=user_total_pp)
+
+    user = bp1.get("user") or {}
+    beatmap = bp1.get("beatmap") or {}
+    beatmapset = bp1.get("beatmapset") or {}
+    mods = _normalize_mods(bp1.get("mods"))
+    mods_str = f"+{''.join(mods)} " if mods else ""
+    pp_val = float(bp1.get("pp") or 0.0)
+    raw_acc = float(bp1.get("accuracy") or 0.0)
+    acc_pct = raw_acc * 100.0 if raw_acc <= 1.0 else raw_acc
+    ended_bj = _parse_iso_to_bj(bp1.get("ended_at") or bp1.get("created_at") or "")
+    ended_bj_str = ended_bj.strftime("%Y-%m-%d %H:%M") if ended_bj else "未知"
+    ended_date_bj = ended_bj.strftime("%Y-%m-%d") if ended_bj else "未知"
+    summary = (
+        f"{user.get('username') or uid_label(user_id)} - "
+        f"{beatmapset.get('title') or ''} [{beatmap.get('version') or ''}] "
+        f"{mods_str}{pp_val:.2f}pp ({acc_pct:.2f}%)\n达成时间(UTC+8): {ended_bj_str}"
+    )
+
+    action = res.get("action")
+    reason = res.get("reason") or ""
+    if action == "enqueued":
+        return {
+            "ok": True,
+            "status": "enqueued",
+            "result": res,
+            "message": f"BP1 检查通过，已加入渲染队列并唤醒上传端：\n{summary}",
+        }
+    if action == "skipped" and reason == "no_replay":
+        return {
+            "ok": True,
+            "status": "no_replay",
+            "result": res,
+            "message": f"已更新 BP，但你的 BP1 没有可下载的 replay，无法渲染：\n{summary}",
+        }
+    if reason == "below_watermark_date":
+        wm_date = get_watermark().get("watermark_date") or ""
+        return {
+            "ok": True,
+            "status": "below_watermark_date",
+            "result": res,
+            "message": (
+                f"已更新 BP，但 BP1 日期 ({ended_date_bj}) 早于当前水位线 ({wm_date})，暂不入队：\n{summary}"
+            ),
+        }
+    if reason.startswith("duplicate:"):
+        where = reason.split(":", 1)[1]
+        sid = int(bp1["id"])
+        if where == "render_done":
+            done_doc = db_render_done.collection.find_one({"_id": sid}) or {}
+            link = done_doc.get("video_url") or (
+                f"https://www.bilibili.com/video/{done_doc['bvid']}" if done_doc.get("bvid") else ""
+            )
+            extra = f"\n视频链接: {link}" if link else ""
+            return {"ok": True, "status": "already_done", "result": res, "message": f"该 BP1 已完成上传：{extra}\n{summary}"}
+        if where == "render_rendering":
+            return {"ok": True, "status": "rendering", "result": res, "message": f"该 BP1 正在渲染/上传中：\n{summary}"}
+        if where == "render_pending":
+            return {"ok": True, "status": "pending", "result": res, "message": f"该 BP1 已在等待渲染队列中：\n{summary}"}
+        if where == "render_skip":
+            skip_doc = db_render_skip.collection.find_one({"_id": sid}) or {}
+            return {
+                "ok": True,
+                "status": "already_skipped",
+                "result": res,
+                "message": f"该 BP1 之前已跳过 ({skip_doc.get('skip_reason') or 'unknown'})：\n{summary}",
+            }
+    return {"ok": False, "status": reason or action, "result": res, "message": f"BP1 未入队 ({reason or action})：\n{summary}"}
+
+
+def uid_label(user_id: int) -> str:
+    return f"uid:{user_id}"
+
+
+def _serialize_doc(doc: dict) -> dict:
+    out = {}
+    for k, v in doc.items():
+        if k == "_id":
+            out["id"] = v
+        elif isinstance(v, datetime):
+            out[k] = v.isoformat()
+        else:
+            out[k] = v
+    return out
+
+
+def get_render_queue_status(limit: int = 20) -> dict:
+    wm = get_watermark()
+    pending_count = db_render_pending.collection.count_documents({})
+    rendering_count = db_render_rendering.collection.count_documents({})
+    done_count = db_render_done.collection.count_documents({})
+    skip_count = db_render_skip.collection.count_documents({})
+    cn1000_active = db_cn1000.collection.count_documents({"active": True})
+    verified_bind = db_bind.collection.count_documents({"verify": True})
+
+    def _recent(coll, sort_field):
+        cursor = coll.collection.find({}).sort(sort_field, -1).limit(limit)
+        return [_serialize_doc(d) for d in cursor]
+
+    return {
+        "counts": {
+            "pending": pending_count,
+            "rendering": rendering_count,
+            "done": done_count,
+            "skip": skip_count,
+            "cn1000_active": cn1000_active,
+            "verified_bind": verified_bind,
+        },
+        "watermark": _serialize_doc(wm),
+        "pending": _recent(db_render_pending, "created_at"),
+        "rendering": _recent(db_render_rendering, "updated_at"),
+        "done": _recent(db_render_done, "updated_at"),
+        "skip": _recent(db_render_skip, "updated_at"),
+    }

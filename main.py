@@ -10,13 +10,31 @@ from typing import Optional
 
 import uvicorn
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 from six import BytesIO
 
 import ATRIproxy
+from ATRIlib.Config import config as app_config
+from ATRIlib.Config import path_config
+from ATRIlib.DB.Mongodb import ensure_render_and_cn1000_indexes
 from ATRIlib.DB.pipeline_yearly import precompute_yearly_stats
+from ATRIlib.Manager.OAuthManager import create_osu_oauth_login
+from ATRIlib.oauth_public import build_oauth_public_app, render_oauth_callback_html
+from ATRIlib.Manager.RenderQueueManager import (
+    advance_watermark_date,
+    claim_render_task,
+    complete_render_task,
+    get_render_queue_status,
+    get_watermark,
+    heartbeat_render_task,
+    reclaim_expired_render_tasks,
+    register_wake_url,
+    requeue_task,
+    skip_render_task,
+    update_watermark,
+)
 
 with open("./log_config.ini", "r", encoding="utf-8") as f:
     logging.config.fileConfig(f)
@@ -59,6 +77,74 @@ class ItemN(BaseModel):
     is_raw_news: Optional[bool] = False
 
 
+class RenderClaimBody(BaseModel):
+    worker_id: str
+    wake_url: Optional[str] = None
+
+
+class RenderHeartbeatBody(BaseModel):
+    score_id: int
+    worker_id: str
+    progress: Optional[str] = None
+
+
+class RenderCompleteBody(BaseModel):
+    score_id: int
+    worker_id: Optional[str] = None
+    bvid: Optional[str] = None
+    aid: Optional[int] = None
+    video_url: Optional[str] = None
+    upload_status: Optional[str] = None
+    render_duration_sec: Optional[float] = None
+    extra: Optional[dict] = None
+
+
+class RenderSkipBody(BaseModel):
+    score_id: int
+    skip_reason: str
+    error_detail: Optional[str] = ""
+    worker_id: Optional[str] = None
+
+
+class RenderRequeueBody(BaseModel):
+    score_id: int
+
+
+class WatermarkPatchBody(BaseModel):
+    watermark_date: Optional[str] = None
+    max_rendering: Optional[int] = None
+    lease_seconds: Optional[int] = None
+    max_attempts: Optional[int] = None
+
+
+def _verify_render_token(request: Request):
+    expected = app_config.render_api_token
+    if not expected:
+        return
+    header_token = request.headers.get("X-Render-Token", "")
+    auth = request.headers.get("Authorization", "")
+    bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if header_token != expected and bearer != expected:
+        raise HTTPException(status_code=401, detail="Invalid render API token")
+
+
+async def job_sync_cn1000_scheduled():
+    try:
+        result = await ATRIproxy.format_job_sync_cn1000(full_refresh=False)
+        logging.info(f"定时同步 CN#1000 完成: {result}")
+    except Exception as e:
+        logging.error(f"定时同步 CN#1000 失败: {type(e)} {e}")
+
+
+async def job_reclaim_expired_render_tasks():
+    try:
+        result = reclaim_expired_render_tasks()
+        if result.get("requeued") or result.get("skipped"):
+            logging.info(f"渲染租约看门狗回收: {result}")
+    except Exception as e:
+        logging.error(f"渲染租约看门狗异常: {type(e)} {e}")
+
+
 scheduler = AsyncIOScheduler()
 
 
@@ -94,16 +180,27 @@ async def app_lifespan(app: FastAPI):
             os.makedirs(directory)
             logging.info(f"创建了 {directory} 目录")
 
+    try:
+        ensure_render_and_cn1000_indexes()
+    except Exception as e:
+        logging.warning(f"建立 cn1000/render 索引失败: {type(e)} {e}")
+
     scheduler.add_job(
         job_fetch_token, trigger="interval", seconds=3600
     )  # 定时获取token
+    scheduler.add_job(
+        job_sync_cn1000_scheduled, trigger="cron", hour=3, minute=50
+    )  # 定时滚页校准 CN#1000 榜单与水位线
     scheduler.add_job(job_shift_database, trigger="cron", hour=4)  # 定时转移数据库
     scheduler.add_job(
         job_update_bind_all, trigger="cron", hour=4, minute=2
-    )  # 定时更新绑定用户所有
+    )  # 定时更新绑定用户所有（优先 bind，再增量补刷剩余 CN#1000）
     scheduler.add_job(
         job_update_medals, trigger="cron", hour=4, minute=10
     )  # 每天定时更新medal数据
+    scheduler.add_job(
+        job_reclaim_expired_render_tasks, trigger="interval", minutes=5
+    )  # 5分钟看门狗回收超时渲染租约
     scheduler.add_job(
         ATRIproxy.cleanup_brk_cache, trigger="interval", hours=1
     )  # 定时清理brk缓存
@@ -115,8 +212,35 @@ async def app_lifespan(app: FastAPI):
         kwargs={"workers": 2},
     )  # 每天预计算绑定用户的年度统计（错开05:00子模块推成绩）
     scheduler.start()
-    yield
-    logging.info("亚托莉，关闭!")
+
+    oauth_server = None
+    oauth_task = None
+    if app_config.oauth_public_port > 0:
+        oauth_app = build_oauth_public_app()
+        oauth_server = uvicorn.Server(
+            uvicorn.Config(
+                oauth_app,
+                host=app_config.oauth_public_host,
+                port=app_config.oauth_public_port,
+                log_level="info",
+            )
+        )
+        oauth_server.install_signal_handlers = lambda: None
+        oauth_task = asyncio.create_task(oauth_server.serve())
+        logging.info(
+            f"OAuth 隔离回调服务已启动: http://{app_config.oauth_public_host}:{app_config.oauth_public_port}"
+        )
+
+    try:
+        yield
+    finally:
+        if oauth_server is not None and oauth_task is not None:
+            oauth_server.should_exit = True
+            try:
+                await oauth_task
+            except Exception as e:
+                logging.warning(f"关闭 OAuth 隔离回调服务异常: {type(e)} {e}")
+        logging.info("亚托莉，关闭!")
 
 
 app = FastAPI(lifespan=app_lifespan)
@@ -640,7 +764,166 @@ async def job_update_bind_all():
     # 延迟1min
     await asyncio.sleep(60)
     task2 = await ATRIproxy.format_job_update_all_bind_users_info()
-    return str(task1 + task2)
+    # 延迟30s 后增量补刷剩余 CN#1000 玩家 BP（自动跳过 bind 阶段已更新用户）
+    await asyncio.sleep(30)
+    task3 = await ATRIproxy.format_job_update_cn1000_remaining_bp()
+    try:
+        wm = advance_watermark_date()
+        logging.info(f"日期水位线已推进至: {wm.get('watermark_date')}")
+    except Exception as e:
+        logging.warning(f"推进日期水位线失败: {type(e)} {e}")
+    return str(task1) + "\n" + str(task2) + "\n" + str(task3)
+
+
+@app.post("/job/sync_cn1000", dependencies=[Depends(_verify_render_token)])
+async def trigger_sync_cn1000(full: bool = False):
+    try:
+        result = await ATRIproxy.format_job_sync_cn1000(full_refresh=full)
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return JSONResponse(result)
+
+
+@app.post("/job/update_cn1000_bp", dependencies=[Depends(_verify_render_token)])
+async def trigger_update_cn1000_bp(force: bool = False):
+    result = await ATRIproxy.format_job_update_cn1000_remaining_bp(force=force)
+    return JSONResponse({"result": result})
+
+
+@app.get("/oauth/osu/login")
+async def oauth_osu_login(qq_id: int, redirect: bool = False):
+    try:
+        res = create_osu_oauth_login(qq_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if redirect:
+        return RedirectResponse(url=res["auth_url"])
+    return JSONResponse(res)
+
+
+@app.get("/oauth/osu/callback", response_class=HTMLResponse)
+async def oauth_osu_callback(code: str = "", state: str = ""):
+    return await render_oauth_callback_html(code=code, state=state)
+
+
+@app.api_route("/qq/verify", methods=["GET", "POST"])
+async def qq_verify(item: IName):
+    result = await ATRIproxy.format_qq_verify(item.qq_id)
+    return str(result)
+
+
+@app.api_route("/qq/bp1/check", methods=["GET", "POST"])
+async def qq_bp1_check(item: IName):
+    result = await ATRIproxy.format_check_my_bp1(item.qq_id)
+    return str(result)
+
+
+@app.post("/render/claim", dependencies=[Depends(_verify_render_token)])
+async def render_claim(body: RenderClaimBody):
+    if body.wake_url:
+        register_wake_url(body.wake_url)
+    task, reason = claim_render_task(body.worker_id)
+    if task is None:
+        return JSONResponse({"task": None, "reason": reason})
+    if "_id" in task:
+        task = {**task, "id": task.pop("_id")}
+    return JSONResponse({"task": task, "reason": reason})
+
+
+@app.post("/render/heartbeat", dependencies=[Depends(_verify_render_token)])
+async def render_heartbeat(body: RenderHeartbeatBody):
+    doc = heartbeat_render_task(body.score_id, body.worker_id, body.progress)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Rendering task not found for worker")
+    return JSONResponse({"ok": True, "score_id": body.score_id, "lease_until": doc.get("lease_until")})
+
+
+@app.post("/render/complete", dependencies=[Depends(_verify_render_token)])
+async def render_complete(body: RenderCompleteBody):
+    doc = complete_render_task(body.score_id, body.model_dump())
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Task not found in render_rendering or render_done")
+    return JSONResponse({"ok": True, "score_id": body.score_id, "bvid": doc.get("bvid")})
+
+
+@app.post("/render/skip", dependencies=[Depends(_verify_render_token)])
+async def render_skip(body: RenderSkipBody):
+    doc = skip_render_task(
+        body.score_id,
+        skip_reason=body.skip_reason,
+        error_detail=body.error_detail or "",
+        worker_id=body.worker_id,
+    )
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return JSONResponse({"ok": True, "score_id": body.score_id, "skip_reason": doc.get("skip_reason")})
+
+
+@app.post("/render/requeue", dependencies=[Depends(_verify_render_token)])
+async def render_requeue(body: RenderRequeueBody):
+    doc = requeue_task(body.score_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Task not found in render_skip")
+    return JSONResponse({"ok": True, "score_id": body.score_id})
+
+
+@app.post("/render/reclaim", dependencies=[Depends(_verify_render_token)])
+async def render_reclaim():
+    return JSONResponse(reclaim_expired_render_tasks())
+
+
+@app.get("/render/status", dependencies=[Depends(_verify_render_token)])
+async def render_status(limit: int = 20):
+    return JSONResponse(get_render_queue_status(limit=max(1, min(limit, 100))))
+
+
+@app.get("/render/watermark", dependencies=[Depends(_verify_render_token)])
+async def render_watermark_get():
+    wm = get_watermark()
+    wm.pop("_id", None)
+    return JSONResponse(wm)
+
+
+@app.post("/render/watermark", dependencies=[Depends(_verify_render_token)])
+async def render_watermark_update(body: WatermarkPatchBody):
+    patch = body.model_dump(exclude_none=True)
+    try:
+        wm = update_watermark(patch)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid watermark value: {e}")
+    wm.pop("_id", None)
+    return JSONResponse(wm)
+
+
+@app.get("/render/replay/{score_id}", dependencies=[Depends(_verify_render_token)])
+async def render_replay_download(score_id: int):
+    replay_path = path_config.replay_path / f"{score_id}.osr"
+    if replay_path.exists() and replay_path.stat().st_size > 0:
+        return FileResponse(
+            replay_path,
+            media_type="application/octet-stream",
+            filename=f"{score_id}.osr",
+        )
+    try:
+        from ATRIlib.API import PPYapiv2
+        from ATRIlib.TOOLS.Download import download_replay_file
+
+        await download_replay_file(
+            score_id,
+            replay_path,
+            app_config.osu_token,
+            bearer_token=PPYapiv2.token,
+        )
+    except Exception as e:
+        err_msg = str(e)
+        if "没有可下载 replay" in err_msg or "404" in err_msg:
+            raise HTTPException(status_code=404, detail=err_msg)
+        raise HTTPException(status_code=502, detail=err_msg)
+    return FileResponse(
+        replay_path,
+        media_type="application/octet-stream",
+        filename=f"{score_id}.osr",
+    )
 
 
 async def job_update_medals():

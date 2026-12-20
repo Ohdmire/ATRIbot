@@ -3,11 +3,23 @@ from pymongo import MongoClient, UpdateOne
 from ATRIlib.Config.config import mongodb_uri
 
 BEIJING_TZ = timezone(timedelta(hours=8))
+_clients: dict[str, MongoClient] = {}
+
+
+def beijing_now() -> datetime:
+    return datetime.now(BEIJING_TZ)
+
+
+def beijing_now_iso_and_date() -> tuple[str, str]:
+    now = beijing_now()
+    return now.isoformat(), now.strftime("%Y-%m-%d")
 
 
 class Mongodb:
     def __init__(self, collection_name):
-        self.client = MongoClient(mongodb_uri)
+        if mongodb_uri not in _clients:
+            _clients[mongodb_uri] = MongoClient(mongodb_uri)
+        self.client = _clients[mongodb_uri]
         self.db = self.client.get_database()
         self.collection = self.db[collection_name]
 
@@ -60,6 +72,30 @@ db_unrankscore = Mongodb('unrankscore')
 db_user_daily = Mongodb('user_daily')
 db_yearly_stats = Mongodb('yearly_stats')
 db_banned_user = Mongodb('banned_user')
+db_cn1000 = Mongodb('cn1000')
+db_render_pending = Mongodb('render_pending')
+db_render_rendering = Mongodb('render_rendering')
+db_render_done = Mongodb('render_done')
+db_render_skip = Mongodb('render_skip')
+db_render_watermark = Mongodb('render_watermark')
+db_oauth_state = Mongodb('oauth_state')
+
+
+def ensure_render_and_cn1000_indexes():
+    """为 cn1000、渲染队列及增量更新字段建立索引。"""
+    db_cn1000.collection.create_index("user_id", unique=True)
+    db_cn1000.collection.create_index([("active", 1), ("country_rank", 1)])
+    db_cn1000.collection.create_index("bp_updated_date")
+    db_bp.collection.create_index([("id", 1), ("updated_date", 1)])
+    db_user.collection.create_index([("id", 1), ("updated_date", 1)])
+    db_bind.collection.create_index([("user_id", 1), ("verify", 1)])
+    db_render_pending.collection.create_index(
+        [("priority", -1), ("pp", -1), ("created_at", 1)]
+    )
+    db_render_rendering.collection.create_index("lease_until")
+    db_render_done.collection.create_index("updated_at")
+    db_render_skip.collection.create_index("updated_at")
+    db_oauth_state.collection.create_index("expires_at")
 
 
 def add_banned_user(user_id, username=None, reason="api_404", source="bind_job"):
@@ -94,9 +130,15 @@ def update_db_unrankscore(scoredata):
 
 # 写入用户信息
 def update_db_user(userdata):
+    now_iso, today_str = beijing_now_iso_and_date()
+    doc = {
+        **userdata,
+        "updated_at": now_iso,
+        "updated_date": today_str,
+    }
     db_user.update(
         {"id": userdata["id"]},  # 查询条件
-        {"$set": userdata},  # 插入的数据
+        {"$set": doc},  # 插入的数据
         upsert=True  # 如果不存在则插入
     )
 
@@ -121,18 +163,53 @@ def update_db_user_daily(userdata, date_str=None):
     )
 
 # 写入到bp表
-def update_db_bp(user_id,bpdata):
+def update_db_bp(user_id, bpdata):
+    now_iso, today_str = beijing_now_iso_and_date()
+    doc = {
+        **bpdata,
+        "id": user_id,
+        "updated_at": now_iso,
+        "updated_date": today_str,
+    }
     db_bp.update(
         {"id": user_id},  # 查询条件
-        {"$set": bpdata},  # 插入的数据
-        upsert=True  # 如果不存在则不插入
+        {"$set": doc},  # 插入的数据
+        upsert=True  # 如果不存在则插入
+    )
+    # 如果该玩家在 cn1000 表中，顺手回写 BP 更新时间，避免后续重复拉取
+    db_cn1000.collection.update_one(
+        {"user_id": user_id},
+        {
+            "$set": {
+                "bp_updated_at": now_iso,
+                "bp_updated_date": today_str,
+                "updated_at": now_iso,
+            }
+        },
     )
 
+
 # 写入绑定信息
-def update_db_bind(qq_id, userdata):
+def update_db_bind(qq_id, userdata, verify=None, verified_osu_id=None, verified_at=None):
+    now_iso, _ = beijing_now_iso_and_date()
+    existing = db_bind.find_one({"id": qq_id})
+    update_doc = {
+        "id": qq_id,
+        "user_id": userdata["id"],
+        "updated_at": now_iso,
+    }
+    if verify is not None:
+        update_doc["verify"] = bool(verify)
+        update_doc["verified_osu_id"] = verified_osu_id
+        update_doc["verified_at"] = verified_at
+    elif existing is None or existing.get("user_id") != userdata["id"]:
+        update_doc["verify"] = False
+        update_doc["verified_osu_id"] = None
+        update_doc["verified_at"] = None
+
     db_bind.update(
         {"id": qq_id},  # 查询条件
-        {"$set": {"id": qq_id, "user_id": userdata['id']}},  # 插入的数据
+        {"$set": update_doc},  # 插入的数据
         upsert=True  # 如果不存在则插入
     )
 
