@@ -452,6 +452,16 @@ class TestRenderPipeline(unittest.TestCase):
         res_old = rq_mod.check_and_enqueue_bp1(_make_bp1(106, 1, ended_at=format_api_utc(now_utc)), now_bj=now_bj)
         self.assertEqual(res_old["reason"], "below_watermark_date")
 
+        # CL mod must never be written into render queue docs
+        self.assertEqual(
+            rq_mod._normalize_mods([{"acronym": "CL"}, {"acronym": "HD"}, {"acronym": "DT"}]),
+            ["HD", "DT"],
+        )
+        bp1_cl = _make_bp1(111, 1, pp=680.0, ended_at=format_api_utc(now_utc + timedelta(days=1)))
+        bp1_cl["mods"] = [{"acronym": "CL"}, {"acronym": "HD"}, {"acronym": "DT"}]
+        self.assertEqual(rq_mod.check_and_enqueue_bp1(bp1_cl, now_bj=now_bj)["action"], "enqueued")
+        self.assertEqual(self.db_pending.find_one({"_id": 111})["mods"], ["HD", "DT"])
+
         # UTC -> UTC+8 date rollover check (DB keeps raw API ended_at, no *_bj fields!)
         rq_mod.update_watermark({"watermark_date": "2026-12-20"})
         res_utc_ok = rq_mod.check_and_enqueue_bp1(_make_bp1(107, 1, ended_at="2026-12-19T18:00:00Z"))

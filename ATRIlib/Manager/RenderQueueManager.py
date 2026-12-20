@@ -72,12 +72,19 @@ def _parse_iso_to_bj(value) -> Optional[datetime]:
 
 
 def _normalize_mods(mods) -> list[str]:
+    """保留 API 返回顺序，大写去重并永远剔除 CL 标记。"""
     result = []
+    seen = set()
     for m in mods or []:
+        acronym = ""
         if isinstance(m, str):
-            result.append(m.upper())
+            acronym = m.strip().upper()
         elif isinstance(m, dict) and m.get("acronym"):
-            result.append(str(m["acronym"]).upper())
+            acronym = str(m["acronym"]).strip().upper()
+        if not acronym or acronym == "CL" or acronym in seen:
+            continue
+        seen.add(acronym)
+        result.append(acronym)
     return result
 
 
