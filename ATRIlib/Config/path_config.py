@@ -7,6 +7,7 @@ css_file_path = Path('./assets/css/')
 
 avatar_path = Path('./data/avatar/')
 cover_path = Path('./data/cover/')
+replay_path = Path('./data/replay/')
 
 profile_result_path = Path('./data/tmp/profile')
 ERROR_IMAGE_PATH = Path('./assets/error/error-404.png')
