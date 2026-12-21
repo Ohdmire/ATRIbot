@@ -130,28 +130,10 @@ async def download_replay_file_from_web(score_id, target_path, osu_session):
     partial.replace(target_path)
 
 
-async def download_replay_file_from_api(score_id, target_path, bearer_token):
-    if not bearer_token:
-        raise ValueError("API v2 token 不存在")
-    url = f"{OSU_WEB_BASE_URL}/api/v2/scores/{score_id}/download"
-    headers = {
-        "Accept": "application/octet-stream",
-        "Authorization": f"Bearer {bearer_token}",
-        "x-api-version": "20240529",
-    }
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=60)) as response:
-            if response.status == 404:
-                raise ValueError(f"score {score_id} 没有可下载 replay")
-            if response.status >= 400:
-                text = await response.text()
-                raise ValueError(f"API v2 replay 下载失败: HTTP {response.status} {text[:120]}")
-            content_type = response.headers.get("content-type", "")
-            if "text/html" in content_type:
-                raise ValueError(f"API v2 replay 下载返回 HTML: score {score_id}")
-            content = await response.read()
-    if not content:
-        raise ValueError(f"score {score_id} API v2 replay 下载结果为空")
+async def download_replay_file_from_api(score_id, target_path, bearer_token=None):
+    from ATRIlib.API.PPYapiv2 import download_score_replay
+
+    content = await download_score_replay(score_id, bearer_token=bearer_token)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     partial = target_path.with_suffix(target_path.suffix + ".part")
     partial.write_bytes(content)

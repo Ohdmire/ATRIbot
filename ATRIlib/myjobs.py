@@ -39,6 +39,7 @@ def throttle(seconds=300):
         return wrapper
     return decorator
 
+from ATRIlib.API.rate_limiter import PRIORITY_LOW, priority_context
 from ATRIlib.TASKS.Jobs import multi_update_users_info_async,multi_update_users_bps_async
 from ATRIlib.DB.Mongodb import (
     beijing_day_start_utc,
@@ -63,7 +64,8 @@ async def job_update_all_user_info():
     for i in all_bind_users:
         users_id_list.append(i['id'])
 
-    raw = await multi_update_users_info_async(users_id_list)
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_info_async(users_id_list)
 
     return raw
 
@@ -76,7 +78,8 @@ async def job_update_all_user_bp():
     for i in all_bind_users:
         users_id_list.append(i['id'])
 
-    raw = await multi_update_users_bps_async(users_id_list)
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_bps_async(users_id_list)
 
     return raw
 
@@ -106,7 +109,8 @@ async def job_update_all_bind_user_info(force=False):
     if not users_id_list:
         return f'共遍历0个用户info\n跳过今日已更新{skipped}个'
 
-    raw = await multi_update_users_info_async(users_id_list)
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_info_async(users_id_list)
     if skipped:
         raw += f'\n跳过今日已更新{skipped}个'
     return raw
@@ -138,7 +142,8 @@ async def job_update_all_bind_user_bps(force=False):
     if not users_id_list:
         return f'共遍历0个用户bp\n跳过今日已更新{skipped}个'
 
-    raw = await multi_update_users_bps_async(users_id_list)
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_bps_async(users_id_list)
     if skipped:
         raw += f'\n跳过今日已更新{skipped}个'
     return raw
@@ -150,13 +155,15 @@ async def job_update_cn1000_remaining_bps(force=False):
     remaining_ids = get_remaining_cn1000_user_ids_for_bp(force=force)
     if not remaining_ids:
         return 'CN#1000 剩余待更新用户为 0 个'
-    raw = await multi_update_users_bps_async(remaining_ids)
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_bps_async(remaining_ids)
     return f'[CN1000增量] {raw}'
 
 
 # 同步 CN#1000 榜单（默认滚页校准 #1000 边界）
 async def job_sync_cn1000(full_refresh=False):
-    return await sync_cn1000(full_refresh=full_refresh)
+    with priority_context(PRIORITY_LOW):
+        return await sync_cn1000(full_refresh=full_refresh)
 
 # 更新群里用户的bps
 @throttle()
@@ -164,7 +171,8 @@ async def job_update_group_user_bps(group_id):
     
     users_id_list = get_group_users_id_list(group_id)
 
-    raw = await multi_update_users_bps_async(users_id_list)
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_bps_async(users_id_list)
 
     return raw
 
@@ -174,7 +182,8 @@ async def job_update_group_user_info(group_id):
 
     users_id_list = get_group_users_id_list(group_id)
 
-    raw = await multi_update_users_info_async(users_id_list)
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_info_async(users_id_list)
 
     return raw
 

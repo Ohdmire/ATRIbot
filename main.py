@@ -187,24 +187,63 @@ async def app_lifespan(app: FastAPI):
     except Exception as e:
         logging.warning(f"建立 cn1000/render 索引失败: {type(e)} {e}")
 
+    try:
+        await ATRIproxy.format_token_async()
+        logging.info("osu! API v2 token 预热成功")
+    except Exception as e:
+        logging.warning(f"启动时预热 osu! API token 失败（将在首次请求时重试）: {type(e)} {e}")
+
     scheduler.add_job(
-        job_fetch_token, trigger="interval", seconds=3600
+        job_fetch_token,
+        trigger="interval",
+        seconds=3600,
+        max_instances=1,
+        coalesce=True,
     )  # 定时获取token
     scheduler.add_job(
-        job_sync_cn1000_scheduled, trigger="cron", hour=3, minute=50
+        job_sync_cn1000_scheduled,
+        trigger="cron",
+        hour=3,
+        minute=50,
+        max_instances=1,
+        coalesce=True,
     )  # 定时滚页校准 CN#1000 榜单与水位线
-    scheduler.add_job(job_shift_database, trigger="cron", hour=4)  # 定时转移数据库
     scheduler.add_job(
-        job_update_bind_all, trigger="cron", hour=4, minute=2
+        job_shift_database,
+        trigger="cron",
+        hour=4,
+        max_instances=1,
+        coalesce=True,
+    )  # 定时转移数据库
+    scheduler.add_job(
+        job_update_bind_all,
+        trigger="cron",
+        hour=4,
+        minute=2,
+        max_instances=1,
+        coalesce=True,
     )  # 定时更新绑定用户所有（优先 bind，再增量补刷剩余 CN#1000）
     scheduler.add_job(
-        job_update_medals, trigger="cron", hour=4, minute=10
+        job_update_medals,
+        trigger="cron",
+        hour=4,
+        minute=10,
+        max_instances=1,
+        coalesce=True,
     )  # 每天定时更新medal数据
     scheduler.add_job(
-        job_reclaim_expired_render_tasks, trigger="interval", minutes=5
+        job_reclaim_expired_render_tasks,
+        trigger="interval",
+        minutes=5,
+        max_instances=1,
+        coalesce=True,
     )  # 5分钟看门狗回收超时渲染租约
     scheduler.add_job(
-        ATRIproxy.cleanup_brk_cache, trigger="interval", hours=1
+        ATRIproxy.cleanup_brk_cache,
+        trigger="interval",
+        hours=1,
+        max_instances=1,
+        coalesce=True,
     )  # 定时清理brk缓存
     scheduler.add_job(
         precompute_yearly_stats,
@@ -212,6 +251,8 @@ async def app_lifespan(app: FastAPI):
         hour=5,
         minute=30,
         kwargs={"workers": 2},
+        max_instances=1,
+        coalesce=True,
     )  # 每天预计算绑定用户的年度统计（错开05:00子模块推成绩）
     scheduler.start()
 
@@ -236,6 +277,13 @@ async def app_lifespan(app: FastAPI):
     try:
         yield
     finally:
+        scheduler.shutdown(wait=False)
+        from ATRIlib.API import PPYapiv2
+
+        try:
+            await PPYapiv2.close_client()
+        except Exception as e:
+            logging.warning(f"关闭 osu! API 客户端异常: {type(e)} {e}")
         if oauth_server is not None and oauth_task is not None:
             oauth_server.should_exit = True
             try:
@@ -407,8 +455,8 @@ async def update_medals():
 
 
 @app.api_route("/job/token", methods=["GET", "POST"])
-def job_fetch_token():
-    result = ATRIproxy.format_token()
+async def job_fetch_token():
+    result = await ATRIproxy.format_token_async()
     return str(result)
 
 

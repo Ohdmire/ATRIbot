@@ -20,7 +20,7 @@ ATRIbot 采用「HTTP 路由层 → 代理编排层 → 核心业务库」的三
 | 目录 / 模块 | 职责说明 |
 | --- | --- |
 | `ATRIlib/Config/` | 加载 `.env` 环境变量（[config.py](file:///home/xiaobing/文档/GitHub/ATRIbot/ATRIlib/Config/config.py)）及静态模板/缓存路径（[path_config.py](file:///home/xiaobing/文档/GitHub/ATRIbot/ATRIlib/Config/path_config.py)） |
-| `ATRIlib/API/` | 外部服务对接：`PPYapiv2.py`（osu! API v2 + 重试/限流）、`deepseek.py`（新闻/日志翻译）、`OSUdaily.py`、`github.py`、`Customapi.py`（Osekai 等） |
+| `ATRIlib/API/` | 外部服务对接：`rate_limiter.py`（全局 60 req/min 滚动窗口 + 令牌桶 + 429 冷却 + 优先级抢占）、`PPYapiv2.py`（统一 osu! API v2 客户端、持久 Session、单飞 Token 刷新与自动重试）、`deepseek.py`（新闻/日志翻译）、`OSUdaily.py`、`github.py`、`Customapi.py`（Osekai 等） |
 | `ATRIlib/DB/` | MongoDB 封装（[Mongodb.py](file:///home/xiaobing/文档/GitHub/ATRIbot/ATRIlib/DB/Mongodb.py)）及各类聚合管道（`pipeline_yearly.py`、`pipeline_daily.py`、`pipeline_grouppp.py`、`pipeline_medal.py` 等） |
 | `ATRIlib/DRAW/` | 图片渲染模块：HTML 渲染器（[html_renderer.py](file:///home/xiaobing/文档/GitHub/ATRIbot/ATRIlib/DRAW/html_renderer.py)）、主题配置及各功能画图实现 |
 | `ATRIlib/Manager/` | 数据读写管理器：`UserManager`、`BindManager`、`ScoreManager`、`GroupManager`、`MostplayedManager`、`BeatmapTypeManager` |
@@ -67,12 +67,16 @@ ATRIbot 采用「HTTP 路由层 → 代理编排层 → 核心业务库」的三
 
 | 触发周期 | 任务函数 | 说明 |
 | --- | --- | --- |
-| 每 `3600` 秒 | `job_fetch_token` | 刷新 osu! API v2 访问令牌 |
-| 每日 `04:00` | `job_shift_database` | 数据库每日数据转移/归档 |
-| 每日 `04:02` | `job_update_bind_all` | 依次更新所有已绑定用户的 BP 与基础资料（间隔 60 秒） |
-| 每日 `04:10` | `job_update_medals` | 同步最新 Osekai 奖牌数据与中文翻译 |
+| 每 `3600` 秒 | `job_fetch_token` | 异步刷新 osu! API v2 访问令牌 |
+| 每日 `03:50` | `job_sync_cn1000_scheduled` | 滚页校准 CN#1000 榜单与水位线（与子模块 `02:00`/`03:00` 错开） |
+| 每日 `04:00` | `job_shift_database` | 数据库每日数据转移/归档（纯 DB） |
+| 每日 `04:02` | `job_update_bind_all` | 依次更新所有已绑定用户的 BP、基础资料与剩余 CN#1000 BP |
+| 每日 `04:10` | `job_update_medals` | 同步最新 Osekai 奖牌数据与中文翻译（不走 osu! API） |
+| 每 `5` 分钟 | `job_reclaim_expired_render_tasks` | 看门狗回收超时渲染租约 |
 | 每 `1` 小时 | `ATRIproxy.cleanup_brk_cache` | 清理 `brkup` 冷却缓存 |
-| 每日 `05:30` | `precompute_yearly_stats(workers=2)` | 预计算所有绑定用户的年度统计 |
+| 每日 `05:30` | `precompute_yearly_stats(workers=2)` | 预计算所有绑定用户的年度统计（错开子模块 `05:00` 推成绩） |
+
+> 与 `ATRIbot_submodule_score` 定时错开：子模块在 `02:00, 08:00, 14:00, 20:00`（6h 间隔）抓取成绩、在 `03:00` 记录 `user_daily`，在 `05:00` 推送远程成绩，在 `07:00, 15:00, 23:00` 同步 `bind` 表，两个应用各自强制全局 `<= 60 req/min` osu! API 限速且 API 窗口互不重叠。
 
 ---
 

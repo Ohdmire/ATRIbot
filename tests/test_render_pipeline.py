@@ -704,7 +704,9 @@ class TestRenderPipeline(unittest.TestCase):
         fake_ppy.get_beatmap_info = AsyncMock()
         fake_ppy.get_user_info_fromid = AsyncMock()
 
-        with patch.dict(_sys.modules, {"ATRIlib.API.PPYapiv2": fake_ppy}):
+        import ATRIlib.API as api_pkg
+        with patch.dict(_sys.modules, {"ATRIlib.API.PPYapiv2": fake_ppy}), \
+             patch.object(api_pkg, "PPYapiv2", fake_ppy, create=True):
             # 1. Hit render_skip directly (zero API calls)
             self.db_skip.collection.insert_one({"_id": 8111520881, "score_id": 8111520881, "username": "Ikuta Haruki"})
             doc, src = asyncio.run(rq_mod.lookup_score_for_render(8111520881))
@@ -817,7 +819,9 @@ class TestRenderPipeline(unittest.TestCase):
             "beatmapset": {"id": 601, "title": "Song", "artist": "Art", "creator": "Map"},
         })
 
+        import ATRIlib.API as api_pkg
         with patch.dict(_sys.modules, {"ATRIlib.API.PPYapiv2": fake_ppy}), \
+             patch.object(api_pkg, "PPYapiv2", fake_ppy, create=True), \
              patch.object(rq_mod, "notify_studios_wake") as mock_wake:
             scan = asyncio.run(rq_mod.rescan_cached_bp1_for_watermark("2026-12-19"))
 

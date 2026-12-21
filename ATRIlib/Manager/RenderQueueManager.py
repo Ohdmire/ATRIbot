@@ -903,66 +903,69 @@ async def rescan_cached_bp1_for_watermark(watermark_date: Optional[str] = None) 
         {"id": {"$in": candidate_ids}},
         {"id": 1, "bps": 1, "bps_createdate": 1},
     )
-    for bp_doc in cursor:
-        checked_users += 1
-        uid = int(bp_doc.get("id") or 0)
-        bps = bp_doc.get("bps") or []
-        dates = bp_doc.get("bps_createdate") or []
-        if not uid or not bps or not dates:
-            continue
-        score_id = int(bps[0])
-        ended_at = dates[0]
-        if not is_score_at_or_after_watermark(ended_at, target_date):
-            continue
-        matched_bp1 += 1
+    from ATRIlib.API.rate_limiter import PRIORITY_LOW, priority_context
 
-        elig = check_user_eligibility(uid)
-        if not elig.get("eligible"):
-            continue
-
-        if score_exists_anywhere(score_id) is not None:
-            duplicates += 1
-            continue
-
-        try:
-            task, _src = await lookup_score_for_render(score_id)
-            if not task:
-                errors += 1
+    with priority_context(PRIORITY_LOW):
+        for bp_doc in cursor:
+            checked_users += 1
+            uid = int(bp_doc.get("id") or 0)
+            bps = bp_doc.get("bps") or []
+            dates = bp_doc.get("bps_createdate") or []
+            if not uid or not bps or not dates:
                 continue
-            now_iso = utc_now_iso()
-            task_doc = {
-                **task,
-                "_id": score_id,
-                "score_id": score_id,
-                "pool_source": elig["pool_source"],
-                "is_verified": bool(elig["is_verified"]),
-                "priority": 2 if elig["is_verified"] else 1,
-                "has_replay": bool(task.get("has_replay", False)),
-                "attempts": 0,
-                "created_at": now_iso,
-                "updated_at": now_iso,
-            }
-            if not task_doc["has_replay"]:
-                skip_doc = {
-                    **task_doc,
-                    "skip_reason": "no_replay",
-                    "error_detail": "score has_replay=false",
+            score_id = int(bps[0])
+            ended_at = dates[0]
+            if not is_score_at_or_after_watermark(ended_at, target_date):
+                continue
+            matched_bp1 += 1
+
+            elig = check_user_eligibility(uid)
+            if not elig.get("eligible"):
+                continue
+
+            if score_exists_anywhere(score_id) is not None:
+                duplicates += 1
+                continue
+
+            try:
+                task, _src = await lookup_score_for_render(score_id)
+                if not task:
+                    errors += 1
+                    continue
+                now_iso = utc_now_iso()
+                task_doc = {
+                    **task,
+                    "_id": score_id,
+                    "score_id": score_id,
+                    "pool_source": elig["pool_source"],
+                    "is_verified": bool(elig["is_verified"]),
+                    "priority": 2 if elig["is_verified"] else 1,
+                    "has_replay": bool(task.get("has_replay", False)),
+                    "attempts": 0,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
                 }
-                try:
-                    db_render_skip.collection.insert_one(skip_doc)
-                    skipped_no_replay += 1
-                except DuplicateKeyError:
-                    duplicates += 1
-            else:
-                try:
-                    db_render_pending.collection.insert_one(task_doc)
-                    enqueued += 1
-                    notify_studios_wake(score_id)
-                except DuplicateKeyError:
-                    duplicates += 1
-        except Exception as exc:
-            logger.warning("rescan_cached_bp1_for_watermark score=%s failed: %s", score_id, exc)
-            errors += 1
+                if not task_doc["has_replay"]:
+                    skip_doc = {
+                        **task_doc,
+                        "skip_reason": "no_replay",
+                        "error_detail": "score has_replay=false",
+                    }
+                    try:
+                        db_render_skip.collection.insert_one(skip_doc)
+                        skipped_no_replay += 1
+                    except DuplicateKeyError:
+                        duplicates += 1
+                else:
+                    try:
+                        db_render_pending.collection.insert_one(task_doc)
+                        enqueued += 1
+                        notify_studios_wake(score_id)
+                    except DuplicateKeyError:
+                        duplicates += 1
+            except Exception as exc:
+                logger.warning("rescan_cached_bp1_for_watermark score=%s failed: %s", score_id, exc)
+                errors += 1
 
     return {
         "watermark_date": target_date,

@@ -11,6 +11,7 @@ from ATRIlib.API.PPYapiv2 import (
     get_token,
     get_user_passrecent_info,
     get_user_recentscore_info_stable,
+    refresh_token,
 )
 from ATRIlib.avg import calculate_avg_pp, calculate_avg_pt, calculate_avg_tth
 from ATRIlib.avgstar import calculate_avg_star
@@ -113,6 +114,13 @@ def format_help():
 def format_token():
 
     get_token()
+
+    return "success"
+
+
+async def format_token_async():
+
+    await refresh_token()
 
     return "success"
 

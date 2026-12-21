@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 async def _fetch_osudaily(query_type: str, value) -> str:
     url = f"https://osudaily.net/data/getPPRank.php?t={query_type}&v={value}&m=0"
     try:
-        async with aiohttp.ClientSession() as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
             async with session.get(url) as response:
                 response.raise_for_status()
                 data = (await response.text()).strip()

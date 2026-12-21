@@ -102,10 +102,7 @@ def _select_replay_score(scores):
 
 
 def _api_v2_bearer_token():
-    authorization = PPYapiv2.headers.get("Authorization", "")
-    if authorization.startswith("Bearer "):
-        return authorization.removeprefix("Bearer ").strip()
-    return ""
+    return PPYapiv2.token or None
 
 
 async def _beatmap_id_from_replay(replay_path):

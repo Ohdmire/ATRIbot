@@ -27,6 +27,22 @@ def _get_bool_env(name, default=False):
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _get_int_env(name, default, min_value=1):
+    value = os.getenv(name)
+    if value is None or not str(value).strip():
+        return default
+    try:
+        parsed = int(str(value).strip())
+    except ValueError:
+        return default
+    return max(min_value, parsed)
+
+
+osu_api_rate_limit_per_min = _get_int_env('OSU_API_RATE_LIMIT_PER_MIN', 60, min_value=1)
+osu_api_rate_limit_burst = _get_int_env('OSU_API_RATE_LIMIT_BURST', 5, min_value=1)
+osu_api_max_concurrency = _get_int_env('OSU_API_MAX_CONCURRENCY', 4, min_value=1)
+osu_api_low_priority_reserve = _get_int_env('OSU_API_LOW_PRIORITY_RESERVE', 5, min_value=0)
+
 debug = _get_bool_env('DEBUG')
 
 try:

@@ -50,6 +50,8 @@ async def sync_cn1000(
     - 默认滚页模式仅拉取 boundary_pages (18..21) 校准 #1000 边界与水位线；
     - 当库内活跃人数异常 (<900 或 >1050) 或指定 full_refresh=True 时执行全量 1..20 页同步。
     """
+    from ATRIlib.API.rate_limiter import PRIORITY_LOW, priority_context
+
     if fetch_page_fn is None:
         from ATRIlib.API.PPYapiv2 import get_country_rankings
 
@@ -71,53 +73,52 @@ async def sync_cn1000(
     cn1000_pp: Optional[float] = None
     cn1000_user_id: Optional[int] = None
 
-    for i, page in enumerate(pages):
-        if i > 0:
-            await asyncio.sleep(0.15)
-        page_data = await fetch_page_fn(page)
-        entries = parse_ranking_page(page_data, page)
+    with priority_context(PRIORITY_LOW):
+        for page in pages:
+            page_data = await fetch_page_fn(page)
+            entries = parse_ranking_page(page_data, page)
 
-        for entry in entries:
-            uid = entry["user_id"]
-            if entry["country_rank"] <= 1000:
-                upserted_ids.add(uid)
-                ops.append(
-                    UpdateOne(
-                        {"user_id": uid},
-                        {
-                            "$set": {
-                                **entry,
-                                "active": True,
-                                "updated_at": now_iso,
-                            }
-                        },
-                        upsert=True,
+            for entry in entries:
+                uid = entry["user_id"]
+                if entry["country_rank"] <= 1000:
+                    upserted_ids.add(uid)
+                    ops.append(
+                        UpdateOne(
+                            {"user_id": uid},
+                            {
+                                "$set": {
+                                    **entry,
+                                    "active": True,
+                                    "updated_at": now_iso,
+                                }
+                            },
+                            upsert=True,
+                        )
                     )
-                )
-                if entry["country_rank"] == 1000:
-                    cn1000_pp = entry["pp"]
-                    cn1000_user_id = uid
-            else:
-                dropped_ids.add(uid)
-                ops.append(
-                    UpdateOne(
-                        {"user_id": uid, "active": True},
-                        {
-                            "$set": {
-                                "country_rank": entry["country_rank"],
-                                "pp": entry["pp"],
-                                "active": False,
-                                "updated_at": now_iso,
-                            }
-                        },
-                        upsert=False,
+                    if entry["country_rank"] == 1000:
+                        cn1000_pp = entry["pp"]
+                        cn1000_user_id = uid
+                else:
+                    dropped_ids.add(uid)
+                    ops.append(
+                        UpdateOne(
+                            {"user_id": uid, "active": True},
+                            {
+                                "$set": {
+                                    "country_rank": entry["country_rank"],
+                                    "pp": entry["pp"],
+                                    "active": False,
+                                    "updated_at": now_iso,
+                                }
+                            },
+                            upsert=False,
+                        )
                     )
-                )
 
-        if page == 20 and entries and cn1000_pp is None:
-            last_entry = entries[-1]
-            cn1000_pp = last_entry["pp"]
-            cn1000_user_id = last_entry["user_id"]
+            if page == 20 and entries and cn1000_pp is None:
+                last_entry = entries[-1]
+                cn1000_pp = last_entry["pp"]
+                cn1000_user_id = last_entry["user_id"]
 
     if cn1000_pp is None or float(cn1000_pp) <= 0:
         raise RuntimeError("同步失败：CN 第 1000 名 PP 为空")
