@@ -248,12 +248,12 @@ async def app_lifespan(app: FastAPI):
     scheduler.add_job(
         precompute_yearly_stats,
         trigger="cron",
-        hour=5,
+        hour=8,
         minute=30,
         kwargs={"workers": 2},
         max_instances=1,
         coalesce=True,
-    )  # 每天预计算绑定用户的年度统计（错开05:00子模块推成绩）
+    )  # 每天预计算绑定用户的年度统计（错开04:02 update_bind_all 与05:00子模块推成绩）
     scheduler.start()
 
     oauth_server = None
