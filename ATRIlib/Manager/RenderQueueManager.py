@@ -73,11 +73,15 @@ def _parse_iso_to_bj(value) -> Optional[datetime]:
     return dt_utc.astimezone(BEIJING_TZ) if dt_utc is not None else None
 
 
+_MOD_ORDER = ("EZ", "NF", "HD", "NC", "DT", "HT", "HR", "FL", "PF", "SD", "SO", "SV2", "TD")
+_MOD_RANK = {m: i for i, m in enumerate(_MOD_ORDER)}
+
+
 def _normalize_mods(mods) -> list[str]:
-    """保留 API 返回顺序，大写去重并永远剔除 CL 标记。"""
+    """大写去重、剔除 CL 标记，并按常规阅读顺序排序（如 HD 在 DT/NC 前）。"""
     result = []
     seen = set()
-    for m in mods or []:
+    for idx, m in enumerate(mods or []):
         acronym = ""
         if isinstance(m, str):
             acronym = m.strip().upper()
@@ -86,8 +90,9 @@ def _normalize_mods(mods) -> list[str]:
         if not acronym or acronym == "CL" or acronym in seen:
             continue
         seen.add(acronym)
-        result.append(acronym)
-    return result
+        result.append((acronym, idx))
+    result.sort(key=lambda pair: (_MOD_RANK.get(pair[0], len(_MOD_ORDER)), pair[1]))
+    return [m for m, _ in result]
 
 
 def get_watermark() -> dict:
@@ -126,9 +131,9 @@ def update_watermark(patch: dict) -> dict:
 
 
 def advance_watermark_date(target_date: Optional[str] = None) -> dict:
-    """将日期水位线单调推进到 target_date（默认为今天北京日期）。"""
+    """将日期水位线单调推进到 target_date（默认为昨天北京日期，保留 1 天重叠窗口兜底超时或提前跳过）。"""
     if target_date is None:
-        target_date = beijing_today_str()
+        target_date = (utc_now().astimezone(BEIJING_TZ) - timedelta(days=1)).strftime("%Y-%m-%d")
     else:
         target_date = _validate_date_str(target_date)
     wm = get_watermark()

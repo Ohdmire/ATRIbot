@@ -132,7 +132,7 @@ def _verify_render_token(request: Request):
 
 async def job_sync_cn1000_scheduled():
     try:
-        result = await ATRIproxy.format_job_sync_cn1000(full_refresh=False)
+        result = await ATRIproxy.format_job_sync_cn1000(full_refresh=True)
         logging.info(f"定时同步 CN#1000 完成: {result}")
     except Exception as e:
         logging.error(f"定时同步 CN#1000 失败: {type(e)} {e}")
@@ -810,19 +810,20 @@ async def fetch_changelog(item: ItemN):
 
 @app.api_route("/job/update_bind_all", methods=["GET", "POST"])
 async def job_update_bind_all():
+    task0 = await ATRIproxy.format_job_update_verified_non_cn1000_info()
     task1 = await ATRIproxy.format_job_update_all_bind_users_bp()
-    # 延迟1min
-    await asyncio.sleep(60)
-    task2 = await ATRIproxy.format_job_update_all_bind_users_info()
     # 延迟30s 后增量补刷剩余 CN#1000 玩家 BP（自动跳过 bind 阶段已更新用户）
     await asyncio.sleep(30)
-    task3 = await ATRIproxy.format_job_update_cn1000_remaining_bp()
+    task2 = await ATRIproxy.format_job_update_cn1000_remaining_bp()
     try:
         wm = advance_watermark_date()
         logging.info(f"日期水位线已推进至: {wm.get('watermark_date')}")
     except Exception as e:
         logging.warning(f"推进日期水位线失败: {type(e)} {e}")
-    return str(task1) + "\n" + str(task2) + "\n" + str(task3)
+    # 延迟1min 后再刷新全量绑定用户 info，避免拖慢 BP1 入队
+    await asyncio.sleep(60)
+    task3 = await ATRIproxy.format_job_update_all_bind_users_info()
+    return "\n".join([str(task0), str(task1), str(task2), str(task3)])
 
 
 @app.post("/job/sync_cn1000", dependencies=[Depends(_verify_render_token)])

@@ -458,15 +458,25 @@ class TestRenderPipeline(unittest.TestCase):
         res_old = rq_mod.check_and_enqueue_bp1(_make_bp1(106, 1, ended_at=format_api_utc(now_utc)), now_bj=now_bj)
         self.assertEqual(res_old["reason"], "below_watermark_date")
 
-        # CL mod must never be written into render queue docs
+        # CL mod must never be written into render queue docs, and mods follow reading order
         self.assertEqual(
-            rq_mod._normalize_mods([{"acronym": "CL"}, {"acronym": "HD"}, {"acronym": "DT"}]),
+            rq_mod._normalize_mods([{"acronym": "CL"}, {"acronym": "DT"}, {"acronym": "HD"}]),
             ["HD", "DT"],
         )
+        self.assertEqual(
+            rq_mod._normalize_mods(["HR", "DT", "HD"]),
+            ["HD", "DT", "HR"],
+        )
         bp1_cl = _make_bp1(111, 1, pp=680.0, ended_at=format_api_utc(now_utc + timedelta(days=1)))
-        bp1_cl["mods"] = [{"acronym": "CL"}, {"acronym": "HD"}, {"acronym": "DT"}]
+        bp1_cl["mods"] = [{"acronym": "CL"}, {"acronym": "DT"}, {"acronym": "HD"}]
         self.assertEqual(rq_mod.check_and_enqueue_bp1(bp1_cl, now_bj=now_bj)["action"], "enqueued")
         self.assertEqual(self.db_pending.find_one({"_id": 111})["mods"], ["HD", "DT"])
+
+        # Default advance_watermark_date advances monotonically to yesterday (UTC+8)
+        rq_mod.update_watermark({"watermark_date": "2026-12-01"})
+        expected_yesterday = (rq_mod.utc_now().astimezone(rq_mod.BEIJING_TZ) - timedelta(days=1)).strftime("%Y-%m-%d")
+        wm_default = rq_mod.advance_watermark_date()
+        self.assertEqual(wm_default["watermark_date"], expected_yesterday)
 
         # UTC -> UTC+8 date rollover check (DB keeps raw API ended_at, no *_bj fields!)
         rq_mod.update_watermark({"watermark_date": "2026-12-20"})

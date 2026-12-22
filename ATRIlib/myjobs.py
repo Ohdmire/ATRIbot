@@ -45,6 +45,7 @@ from ATRIlib.DB.Mongodb import (
     beijing_day_start_utc,
     db_bind,
     db_bp,
+    db_cn1000,
     db_user,
     parse_api_utc,
 )
@@ -82,6 +83,31 @@ async def job_update_all_user_bp():
         raw = await multi_update_users_bps_async(users_id_list)
 
     return raw
+
+# 优先刷新非 CN#1000 且已认证(verify=True)玩家 info，确保 BP1 入队校验使用最新总 PP
+@throttle()
+async def job_update_verified_non_cn1000_info(force=False):
+    verified_ids = list(
+        dict.fromkeys(
+            int(d['user_id'])
+            for d in db_bind.find({'verify': True})
+            if d.get('user_id')
+        )
+    )
+    if not verified_ids:
+        return '非CN1000已认证用户info待更新0个'
+    cn1000_ids = {
+        int(d['user_id'])
+        for d in db_cn1000.collection.find({'active': True}, {'user_id': 1})
+        if d.get('user_id')
+    }
+    target_ids = [uid for uid in verified_ids if uid not in cn1000_ids]
+    if not target_ids:
+        return '非CN1000已认证用户info待更新0个'
+    with priority_context(PRIORITY_LOW):
+        raw = await multi_update_users_info_async(target_ids)
+    return f'[VerifiedInfo] {raw}'
+
 
 # 更新所有绑定用户信息
 @throttle()

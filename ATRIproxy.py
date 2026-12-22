@@ -60,6 +60,7 @@ from ATRIlib.myjobs import (
     job_update_cn1000_remaining_bps,
     job_update_group_user_bps,
     job_update_group_user_info,
+    job_update_verified_non_cn1000_info,
 )
 from ATRIlib.news import calculate_news
 from ATRIlib.profile import calculate_profile
@@ -1072,6 +1073,11 @@ async def format_job_update_all_users_bp():
     raw = await job_update_all_user_bp()
 
     return raw
+
+
+async def format_job_update_verified_non_cn1000_info(force=False):
+
+    return await job_update_verified_non_cn1000_info(force=force)
 
 
 async def format_job_update_all_bind_users_bp(force=False):
