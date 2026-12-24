@@ -888,7 +888,7 @@ async def qq_verify(item: IName):
 
 @app.api_route("/qq/bp1/check", methods=["GET", "POST"])
 async def qq_bp1_check(item: IName):
-    result = await ATRIproxy.format_check_my_bp1(item.qq_id)
+    result = await ATRIproxy.format_check_my_bp1(item.qq_id, item.osuname)
     return str(result)
 
 

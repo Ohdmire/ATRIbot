@@ -703,14 +703,16 @@
       "command": "cbp",
       "aliases": [],
       "params": [
-        "/"
+        "[osuname]"
       ],
       "description": "手动刷新并检查 BP1 是否满足条件入队渲染",
       "examples": [
-        "!cbp"
+        "!cbp",
+        "!cbp ATRI1024"
       ],
       "note": [
-        "非 CN#1000 需先 !verify 认证且总 PP 高于 CN#1000 门槛"
+        "不填参数默认检查自己，可传入其他玩家名",
+        "非 CN#1000 需先 !getbind 绑定并发送 !verify 认证，且总 PP 高于 CN#1000 门槛"
       ]
     }
   ]

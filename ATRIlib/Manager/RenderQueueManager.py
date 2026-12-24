@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import threading
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable, Optional
@@ -608,56 +609,148 @@ def requeue_task(score_id: int) -> Optional[dict]:
 
 async def manual_check_user_bp1(
     qq_id: int,
+    osuname: Optional[str] = None,
     fetch_bps_fn: Optional[Callable[[int], Awaitable[list]]] = None,
     fetch_user_fn: Optional[Callable[[int], Awaitable[dict]]] = None,
+    fetch_user_by_name_fn: Optional[Callable[[str], Awaitable[dict]]] = None,
 ) -> dict:
     """
-    玩家手动触发检查自己的 BP1：
+    手动触发检查 BP1（支持自己或指定其他玩家）：
+    - 不传 osuname 时默认检查自己，未绑定时提示 `!getbind`；
+    - 传入 osuname 时检查目标玩家，非 CN#1000 且未绑定/未认证时仅提示对应指令，不直接触发 OAuth 链接；
     - 非 CN#1000 必须已通过 osu! 官方认证 (bind.verify == True)，且玩家总 PP > CN#1000 总 PP 门槛；
     - 立即拉取最新用户信息与 BP100，符合日期水位线则直接入队并主动唤醒渲染端。
     """
-    bind = db_bind.find_one({"id": int(qq_id)})
-    if not bind or not bind.get("user_id"):
-        return {
-            "ok": False,
-            "status": "not_bound",
-            "message": "未找到绑定记录，请先绑定 osu! 账号。",
-        }
-
-    user_id = int(bind["user_id"])
-    in_cn1000 = db_cn1000.find_one({"user_id": user_id, "active": True}) is not None
-    is_verified = bool(bind.get("verify"))
-
-    if not in_cn1000 and not is_verified:
-        auth_url = ""
-        try:
-            from ATRIlib.Manager.OAuthManager import create_osu_oauth_login
-
-            login = create_osu_oauth_login(int(qq_id))
-            auth_url = login.get("auth_url") or ""
-        except Exception as exc:
-            logger.warning("Failed creating OAuth login URL for qq=%s: %s", qq_id, exc)
-        msg = "你当前不在 CN#1000 且未完成 osu! 官方认证。\n请先完成官方认证后再触发 BP1 上传"
-        msg += f"：\n{auth_url}" if auth_url else "（认证链接暂未配置，请联系管理员）。"
-        return {
-            "ok": False,
-            "status": "need_verify",
-            "auth_url": auth_url,
-            "message": msg,
-        }
-
     from ATRIlib.Manager.UserManager import update_bp, update_user
+
+    target_name_arg = (osuname or "").strip()
+    is_other = bool(target_name_arg)
+    target_label = target_name_arg
+    prefetched_userdata: Optional[dict] = None
+
+    if not is_other:
+        bind = db_bind.find_one({"id": int(qq_id)})
+        if not bind or not bind.get("user_id"):
+            return {
+                "ok": False,
+                "status": "not_bound",
+                "message": "未找到绑定记录，请先发送 !getbind <osu用户名> 绑定 osu! 账号，再使用 !cbp。",
+            }
+
+        user_id = int(bind["user_id"])
+        in_cn1000 = db_cn1000.find_one({"user_id": user_id, "active": True}) is not None
+        is_verified = bool(bind.get("verify"))
+
+        if not in_cn1000 and not is_verified:
+            return {
+                "ok": False,
+                "status": "need_verify",
+                "message": (
+                    "你当前不在 CN#1000 且未完成 osu! 官方认证。\n"
+                    "请先发送 !verify 完成官方认证后再使用 !cbp。"
+                ),
+            }
+    else:
+        user_id = 0
+        if target_name_arg.isdigit():
+            uid = int(target_name_arg)
+            cn_doc = db_cn1000.find_one({"user_id": uid, "active": True})
+            u_doc = db_user.find_one({"id": uid})
+            if cn_doc:
+                user_id = uid
+                target_label = cn_doc.get("username") or str(uid)
+            elif u_doc:
+                user_id = uid
+                target_label = u_doc.get("username") or str(uid)
+            else:
+                if fetch_user_fn is None:
+                    from ATRIlib.API.PPYapiv2 import UserNotFound, get_user_info_fromid
+
+                    fetch_user_fn = get_user_info_fromid
+                else:
+                    UserNotFound = Exception
+                try:
+                    fetched = await fetch_user_fn(uid)
+                except UserNotFound:
+                    fetched = None
+                if not isinstance(fetched, dict) or not fetched.get("id"):
+                    return {
+                        "ok": False,
+                        "status": "user_not_found",
+                        "message": f"未找到玩家 {target_name_arg}。",
+                    }
+                prefetched_userdata = fetched
+                user_id = int(fetched["id"])
+                target_label = fetched.get("username") or str(user_id)
+        else:
+            name_query = {"username": {"$regex": f"^{re.escape(target_name_arg)}$", "$options": "i"}}
+            cn_doc = db_cn1000.collection.find_one({**name_query, "active": True})
+            u_doc = db_user.collection.find_one(name_query) if not cn_doc else None
+            if cn_doc and cn_doc.get("user_id"):
+                user_id = int(cn_doc["user_id"])
+                target_label = cn_doc.get("username") or target_name_arg
+            elif u_doc and u_doc.get("id"):
+                user_id = int(u_doc["id"])
+                target_label = u_doc.get("username") or target_name_arg
+            else:
+                if fetch_user_by_name_fn is None:
+                    from ATRIlib.API.PPYapiv2 import UserNotFound, get_user_info
+
+                    fetch_user_by_name_fn = get_user_info
+                else:
+                    UserNotFound = Exception
+                try:
+                    fetched = await fetch_user_by_name_fn(target_name_arg)
+                except UserNotFound:
+                    fetched = None
+                if not isinstance(fetched, dict) or not fetched.get("id"):
+                    return {
+                        "ok": False,
+                        "status": "user_not_found",
+                        "message": f"未找到玩家 {target_name_arg}。",
+                    }
+                prefetched_userdata = fetched
+                user_id = int(fetched["id"])
+                target_label = fetched.get("username") or target_name_arg
+
+        in_cn1000 = db_cn1000.find_one({"user_id": user_id, "active": True}) is not None
+        if not in_cn1000:
+            target_bind = db_bind.find_one({"user_id": user_id})
+            is_verified = db_bind.find_one({"user_id": user_id, "verify": True}) is not None
+            if target_bind is None:
+                return {
+                    "ok": False,
+                    "status": "target_not_bound",
+                    "message": (
+                        f"玩家 {target_label} 不在 CN#1000 且尚未绑定账号。\n"
+                        f"请先由该玩家发送 !getbind {target_label} 绑定并发送 !verify 完成官方认证后再使用 !cbp。"
+                    ),
+                }
+            if not is_verified:
+                return {
+                    "ok": False,
+                    "status": "need_verify",
+                    "message": (
+                        f"玩家 {target_label} 不在 CN#1000 且尚未完成 osu! 官方认证。\n"
+                        "请先由该玩家发送 !verify 完成官方认证后再使用 !cbp。"
+                    ),
+                }
 
     user_total_pp: Optional[float] = None
     if not in_cn1000:
-        if fetch_user_fn is None:
-            from ATRIlib.API.PPYapiv2 import get_user_info_fromid
+        if prefetched_userdata is not None:
+            userdata = prefetched_userdata
+        else:
+            if fetch_user_fn is None:
+                from ATRIlib.API.PPYapiv2 import get_user_info_fromid
 
-            fetch_user_fn = get_user_info_fromid
-        userdata = await fetch_user_fn(user_id)
+                fetch_user_fn = get_user_info_fromid
+            userdata = await fetch_user_fn(user_id)
         if isinstance(userdata, dict) and userdata.get("id"):
             update_user(userdata)
             user_total_pp = float((userdata.get("statistics") or {}).get("pp") or 0.0)
+            if userdata.get("username"):
+                target_label = userdata["username"]
 
         elig = check_user_eligibility(user_id, user_total_pp=user_total_pp)
         if not elig["eligible"]:
@@ -668,6 +761,7 @@ async def manual_check_user_bp1(
                     "message": "上传检查失败：CN 第 1000 名 PP 为空，无法校验门槛。",
                 }
             if elig["reason"] == "below_cn1000_total_pp":
+                subject = f"玩家 {target_label} 的总 PP" if is_other else "你的总 PP"
                 return {
                     "ok": False,
                     "status": "below_cn1000_total_pp",
@@ -675,7 +769,7 @@ async def manual_check_user_bp1(
                     "cn1000_pp": elig["cn1000_pp"],
                     "message": (
                         f"未满足上传要求：非 CN#1000 玩家总 PP 必须高于 CN#1000 门槛\n"
-                        f"你的总 PP: {elig['user_total_pp']:.2f}pp <= CN#1000: {elig['cn1000_pp']:.2f}pp"
+                        f"{subject}: {elig['user_total_pp']:.2f}pp <= CN#1000: {elig['cn1000_pp']:.2f}pp"
                     ),
                 }
 
@@ -686,7 +780,8 @@ async def manual_check_user_bp1(
 
     bpdatas = await fetch_bps_fn(user_id)
     if not bpdatas:
-        return {"ok": False, "status": "no_bp", "message": "未获取到你的 BP 记录。"}
+        no_bp_msg = f"未获取到玩家 {target_label} 的 BP 记录。" if is_other else "未获取到你的 BP 记录。"
+        return {"ok": False, "status": "no_bp", "message": no_bp_msg}
 
     update_bp(bpdatas, run_bp1_hook=False)
     bp1 = bpdatas[0]
@@ -709,6 +804,7 @@ async def manual_check_user_bp1(
         f"{mods_str}{pp_val:.2f}pp ({acc_pct:.2f}%)\n达成时间(UTC+8): {ended_bj_str}"
     )
 
+    owner_prefix = "该玩家" if is_other else "你"
     action = res.get("action")
     reason = res.get("reason") or ""
     if action == "enqueued":
@@ -723,7 +819,7 @@ async def manual_check_user_bp1(
             "ok": True,
             "status": "no_replay",
             "result": res,
-            "message": f"已更新 BP，但你的 BP1 没有可下载的 replay，无法渲染：\n{summary}",
+            "message": f"已更新 BP，但{owner_prefix}的 BP1 没有可下载的 replay，无法渲染：\n{summary}",
         }
     if reason == "below_watermark_date":
         wm_date = get_watermark().get("watermark_date") or ""

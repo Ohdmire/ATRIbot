@@ -62,6 +62,11 @@ def _match(doc, query):
                 return False
             if "$lt" in v and not (dv is not None and dv < v["$lt"]):
                 return False
+            if "$regex" in v:
+                import re as _re
+                flags = _re.IGNORECASE if "i" in str(v.get("$options") or "") else 0
+                if not isinstance(dv, str) or _re.search(v["$regex"], dv, flags) is None:
+                    return False
         else:
             if dv != v:
                 return False
@@ -511,20 +516,23 @@ class TestRenderPipeline(unittest.TestCase):
             upsert=True,
         )
 
-        # 1) Unbound QQ
+        # 1) Unbound QQ -> prompts !getbind
         r1 = asyncio.run(rq_mod.manual_check_user_bp1(999999))
         self.assertEqual(r1["status"], "not_bound")
+        self.assertIn("!getbind", r1["message"])
 
-        # 2) Bound non-CN#1000 unverified -> returns OAuth link
+        # 2) Bound non-CN#1000 unverified -> prompts !verify without creating OAuth link
         self.db_bind.collection.insert_one({"id": 10001, "user_id": 20001, "verify": False})
         with patch.object(
             oauth_mod,
             "create_osu_oauth_login",
             return_value={"auth_url": "https://osu.ppy.sh/oauth/authorize?test=1"},
-        ):
+        ) as mock_oauth:
             r2 = asyncio.run(rq_mod.manual_check_user_bp1(10001))
         self.assertEqual(r2["status"], "need_verify")
-        self.assertIn("https://osu.ppy.sh/oauth/authorize?test=1", r2["message"])
+        self.assertIn("!verify", r2["message"])
+        self.assertNotIn("oauth/authorize", r2["message"])
+        mock_oauth.assert_not_called()
 
         # 3) Verified non-CN#1000 but total PP <= CN#1000 (7900 <= 8000) -> rejected
         self.db_bind.collection.update_one({"id": 10001}, {"$set": {"verify": True}})
@@ -857,6 +865,72 @@ class TestRenderPipeline(unittest.TestCase):
         exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "ATRIproxy.py", "exec"), ns)
         res = asyncio.run(ns["format_qq_verify"](9999999999))
         self.assertEqual(res, "")
+
+    def test_manual_check_other_player_bp1(self):
+        import ATRIlib.Manager.RenderQueueManager as rq_mod
+        import ATRIlib.Manager.OAuthManager as oauth_mod
+        from ATRIlib.DB.Mongodb import beijing_today_str, utc_now_iso
+
+        now_iso = utc_now_iso()
+        today_str = beijing_today_str()
+        self.db_watermark.collection.update_one(
+            {"_id": "global"},
+            {"$set": {"cn1000_pp": 8000.0, "watermark_date": today_str}},
+            upsert=True,
+        )
+
+        # 1) Other player in CN#1000 (not bound) -> enqueues directly
+        self.db_cn1000.collection.insert_one({"user_id": 60001, "username": "CNTop", "active": True, "country_rank": 10})
+
+        async def fetch_bps(uid):
+            return [_make_bp1(70000 + uid, uid, pp=650.0, ended_at=now_iso, has_replay=True)]
+
+        with patch.object(rq_mod, "notify_studios_wake") as mock_wake:
+            r1 = asyncio.run(rq_mod.manual_check_user_bp1(123, osuname="cntop", fetch_bps_fn=fetch_bps))
+        self.assertEqual(r1["status"], "enqueued")
+        mock_wake.assert_called_once_with(130001)
+
+        # 2) Other player NOT in CN#1000 and NOT bound -> target_not_bound prompt, no OAuth link
+        self.db_user.collection.insert_one({"id": 60002, "username": "OutsiderUnbound", "statistics": {"pp": 9000.0}})
+        with patch.object(oauth_mod, "create_osu_oauth_login") as mock_oauth:
+            r2 = asyncio.run(rq_mod.manual_check_user_bp1(123, osuname="OutsiderUnbound"))
+        self.assertEqual(r2["status"], "target_not_bound")
+        self.assertIn("!getbind", r2["message"])
+        self.assertIn("!verify", r2["message"])
+        mock_oauth.assert_not_called()
+
+        # 3) Other player NOT in CN#1000, bound but unverified -> need_verify prompt, no OAuth link
+        self.db_user.collection.insert_one({"id": 60003, "username": "OutsiderUnverified", "statistics": {"pp": 9000.0}})
+        self.db_bind.collection.insert_one({"id": 88803, "user_id": 60003, "verify": False})
+        with patch.object(oauth_mod, "create_osu_oauth_login") as mock_oauth:
+            r3 = asyncio.run(rq_mod.manual_check_user_bp1(123, osuname="OutsiderUnverified"))
+        self.assertEqual(r3["status"], "need_verify")
+        self.assertIn("!verify", r3["message"])
+        self.assertNotIn("oauth/authorize", r3["message"])
+        mock_oauth.assert_not_called()
+
+        # 4) Other player NOT in CN#1000, verified & pp > cn1000_pp -> enqueues
+        self.db_user.collection.insert_one({"id": 60004, "username": "OutsiderOK", "statistics": {"pp": 9200.0}})
+        self.db_bind.collection.insert_one({"id": 88804, "user_id": 60004, "verify": True})
+
+        async def fetch_user_ok(uid):
+            return {"id": uid, "username": "OutsiderOK", "statistics": {"pp": 9200.0}}
+
+        with patch.object(rq_mod, "notify_studios_wake") as mock_wake:
+            r4 = asyncio.run(
+                rq_mod.manual_check_user_bp1(
+                    123, osuname="OutsiderOK", fetch_user_fn=fetch_user_ok, fetch_bps_fn=fetch_bps
+                )
+            )
+        self.assertEqual(r4["status"], "enqueued")
+        mock_wake.assert_called_once_with(130004)
+
+        # 5) Unknown player -> user_not_found
+        async def fetch_none(_name):
+            return None
+
+        r5 = asyncio.run(rq_mod.manual_check_user_bp1(123, osuname="NoSuchPlayer999", fetch_user_by_name_fn=fetch_none))
+        self.assertEqual(r5["status"], "user_not_found")
 
     def test_cn1000_remaining_bp_uses_run_start_cutoff(self):
         # Simulate job starting at 04:02 Beijing time (2026-12-23T20:02:00Z).

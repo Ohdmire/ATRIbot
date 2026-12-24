@@ -1133,10 +1133,10 @@ def format_bind(qq_id, osuname):
     return raw
 
 
-async def format_check_my_bp1(qq_id):
+async def format_check_my_bp1(qq_id, osuname=None):
     from ATRIlib.Manager.RenderQueueManager import manual_check_user_bp1
 
-    res = await manual_check_user_bp1(int(qq_id))
+    res = await manual_check_user_bp1(int(qq_id), osuname=osuname)
     return res["message"]
 
 
