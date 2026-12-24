@@ -122,6 +122,7 @@ db_render_done = Mongodb('render_done')
 db_render_skip = Mongodb('render_skip')
 db_render_watermark = Mongodb('render_watermark')
 db_oauth_state = Mongodb('oauth_state')
+db_render_daily_issues = Mongodb('render_daily_issues')
 
 
 def ensure_render_and_cn1000_indexes():
@@ -138,6 +139,7 @@ def ensure_render_and_cn1000_indexes():
     db_render_done.collection.create_index("updated_at")
     db_render_skip.collection.create_index("updated_at")
     db_oauth_state.collection.create_index("expires_at")
+    db_render_daily_issues.collection.create_index([("resolved", 1), ("date", -1)])
 
 
 def add_banned_user(user_id, username=None, reason="api_404", source="bind_job"):

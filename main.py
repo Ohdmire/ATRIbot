@@ -18,7 +18,11 @@ from six import BytesIO
 import ATRIproxy
 from ATRIlib.Config import config as app_config
 from ATRIlib.Config import path_config
-from ATRIlib.DB.Mongodb import ensure_render_and_cn1000_indexes, utc_now
+from ATRIlib.DB.Mongodb import (
+    ensure_render_and_cn1000_indexes,
+    latest_beijing_schedule_utc,
+    utc_now,
+)
 from ATRIlib.DB.pipeline_yearly import precompute_yearly_stats
 from ATRIlib.Manager.OAuthManager import create_osu_oauth_login
 from ATRIlib.oauth_public import build_oauth_public_app, render_oauth_callback_html
@@ -29,6 +33,7 @@ from ATRIlib.Manager.RenderQueueManager import (
     get_render_queue_status,
     get_watermark,
     heartbeat_render_task,
+    list_daily_issues,
     lookup_score_for_render,
     reclaim_expired_render_tasks,
     register_wake_url,
@@ -36,6 +41,7 @@ from ATRIlib.Manager.RenderQueueManager import (
     rescan_cached_bp1_for_watermark,
     skip_render_task,
     update_watermark,
+    verify_and_advance_watermark,
 )
 
 with open("./log_config.ini", "r", encoding="utf-8") as f:
@@ -144,6 +150,21 @@ async def job_catchup_eligible_bp_scheduled():
         logging.info(f"定时补漏 CN#1000+高PP认证玩家 BP 完成: {result}")
     except Exception as e:
         logging.error(f"定时补漏 CN#1000+高PP认证玩家 BP 失败: {type(e)} {e}")
+    try:
+        wm_res = verify_and_advance_watermark(
+            latest_beijing_schedule_utc(4, 2),
+            force_advance_on_issue=True,
+        )
+        if wm_res.get("recorded_issue"):
+            logging.error(
+                f"06:00 补漏后仍存在未更新项，已记录当天问题并推进水位线: {wm_res.get('issue')}"
+            )
+        else:
+            logging.info(
+                f"06:00 补漏校验全部通过，日期水位线: {wm_res['watermark'].get('watermark_date')}"
+            )
+    except Exception as e:
+        logging.warning(f"06:00 校验/推进水位线失败: {type(e)} {e}")
 
 
 async def job_reclaim_expired_render_tasks():
@@ -833,10 +854,17 @@ async def job_update_bind_all():
     await asyncio.sleep(30)
     task2 = await ATRIproxy.format_job_update_cn1000_remaining_bp(cutoff_utc=run_started_utc)
     try:
-        wm = advance_watermark_date()
-        logging.info(f"日期水位线已推进至: {wm.get('watermark_date')}")
+        wm_res = verify_and_advance_watermark(run_started_utc, force_advance_on_issue=False)
+        if wm_res.get("advanced"):
+            logging.info(
+                f"主更新全部完成，日期水位线已推进至: {wm_res['watermark'].get('watermark_date')}"
+            )
+        else:
+            logging.warning(
+                f"主更新存在未完成项({wm_res['status'].get('reasons')})，暂缓推进水位线，等待 06:00 补漏"
+            )
     except Exception as e:
-        logging.warning(f"推进日期水位线失败: {type(e)} {e}")
+        logging.warning(f"校验/推进日期水位线失败: {type(e)} {e}")
     # 延迟1min 后再刷新全量绑定用户 info（自动跳过本次更新启动后已更新用户，避免拖慢 BP1 入队）
     await asyncio.sleep(60)
     task3 = await ATRIproxy.format_job_update_all_bind_users_info(cutoff_utc=run_started_utc)
@@ -861,7 +889,11 @@ async def trigger_update_cn1000_bp(force: bool = False):
 @app.post("/job/catchup_eligible_bp", dependencies=[Depends(_verify_render_token)])
 async def trigger_catchup_eligible_bp(force: bool = False):
     result = await ATRIproxy.format_job_catchup_eligible_bp(force=force)
-    return JSONResponse({"result": result})
+    wm_res = verify_and_advance_watermark(
+        latest_beijing_schedule_utc(4, 2),
+        force_advance_on_issue=False,
+    )
+    return JSONResponse({"result": result, "watermark_check": wm_res})
 
 
 @app.get("/oauth/osu/login")
@@ -949,6 +981,13 @@ async def render_reclaim():
 @app.get("/render/status", dependencies=[Depends(_verify_render_token)])
 async def render_status(limit: int = 20):
     return JSONResponse(get_render_queue_status(limit=max(1, min(limit, 100))))
+
+
+@app.get("/render/daily-issues", dependencies=[Depends(_verify_render_token)])
+async def render_daily_issues(unresolved_only: bool = False, limit: int = 20):
+    return JSONResponse(
+        {"issues": list_daily_issues(limit=max(1, min(limit, 100)), unresolved_only=unresolved_only)}
+    )
 
 
 @app.get("/render/watermark", dependencies=[Depends(_verify_render_token)])

@@ -15,6 +15,7 @@ from ATRIlib.DB.Mongodb import (
     db_bp,
     db_cn1000,
     db_render_done,
+    db_render_daily_issues,
     db_render_pending,
     db_render_rendering,
     db_render_skip,
@@ -1079,6 +1080,149 @@ async def rescan_cached_bp1_for_watermark(watermark_date: Optional[str] = None) 
     }
 
 
+def check_eligible_pool_update_status(cutoff_utc: datetime) -> dict:
+    """校验合格池（CN#1000 + verify 且 pp > cn1000_pp）在 cutoff_utc 后是否全部更新到位。"""
+    effective_cutoff = (parse_api_utc(cutoff_utc) or utc_now()).replace(microsecond=0)
+    active_cn1000 = db_cn1000.collection.count_documents({"active": True})
+    cn1000_pp = float(get_watermark().get("cn1000_pp") or 0.0)
+
+    cn1000_docs = list(
+        db_cn1000.collection.find(
+            {"active": True},
+            {"user_id": 1, "country_rank": 1},
+        ).sort("country_rank", 1)
+    )
+    cn1000_ids = [int(d["user_id"]) for d in cn1000_docs if d.get("user_id")]
+    cn1000_set = set(cn1000_ids)
+
+    verified_ids = list(
+        dict.fromkeys(
+            int(d["user_id"])
+            for d in db_bind.find({"verify": True})
+            if d.get("user_id") and int(d["user_id"]) not in cn1000_set
+        )
+    )
+    eligible_verified_ids = []
+    if verified_ids and cn1000_pp > 0:
+        for d in db_user.collection.find(
+            {"id": {"$in": verified_ids}},
+            {"id": 1, "statistics.pp": 1},
+        ):
+            uid = d.get("id")
+            total_pp = float((d.get("statistics") or {}).get("pp") or 0.0)
+            if uid and total_pp > cn1000_pp:
+                eligible_verified_ids.append(int(uid))
+
+    eligible_ids = list(dict.fromkeys([*cn1000_ids, *eligible_verified_ids]))
+    updated_ids = set()
+    if eligible_ids:
+        for d in db_bp.collection.find(
+            {"id": {"$in": eligible_ids}},
+            {"id": 1, "updated_at": 1},
+        ):
+            upd_dt = parse_api_utc(d.get("updated_at"))
+            if d.get("id") and upd_dt is not None and upd_dt >= effective_cutoff:
+                updated_ids.add(int(d["id"]))
+    missing_user_ids = [uid for uid in eligible_ids if uid not in updated_ids]
+
+    reasons = []
+    if active_cn1000 < 1000:
+        reasons.append(f"cn1000_incomplete:{active_cn1000}")
+    if cn1000_pp <= 0:
+        reasons.append("cn1000_pp_empty")
+    if missing_user_ids:
+        reasons.append(f"missing_bp:{len(missing_user_ids)}")
+
+    return {
+        "all_updated": len(reasons) == 0,
+        "cutoff_at": format_api_utc(effective_cutoff),
+        "active_cn1000": active_cn1000,
+        "eligible_total": len(eligible_ids),
+        "missing_count": len(missing_user_ids),
+        "missing_user_ids": missing_user_ids,
+        "reasons": reasons,
+    }
+
+
+def verify_and_advance_watermark(
+    cutoff_utc: datetime,
+    force_advance_on_issue: bool = False,
+    target_date: Optional[str] = None,
+) -> dict:
+    """
+    先校验合格池是否已全部更新，再推进日期水位线：
+    - 全部更新到位：推进水位线，并将当天未解决的问题记录标记为 resolved=True；
+    - 有漏项且 force_advance_on_issue=False（04:02 主更新）：暂缓推进，等待 06:00 补漏；
+    - 有漏项且 force_advance_on_issue=True（06:00 补漏）：记录当天问题到 render_daily_issues 后推进水位线，便于后续补录。
+    """
+    status = check_eligible_pool_update_status(cutoff_utc)
+    wm_before = get_watermark()
+    today_str = beijing_today_str()
+    now_iso = utc_now_iso()
+
+    if status["all_updated"]:
+        wm_after = advance_watermark_date(target_date)
+        existing = db_render_daily_issues.collection.find_one({"_id": today_str})
+        if existing and not existing.get("resolved"):
+            db_render_daily_issues.collection.update_one(
+                {"_id": today_str},
+                {"$set": {"resolved": True, "updated_at": now_iso}},
+            )
+        return {
+            "advanced": True,
+            "recorded_issue": False,
+            "watermark": wm_after,
+            "status": status,
+        }
+
+    if not force_advance_on_issue:
+        return {
+            "advanced": False,
+            "recorded_issue": False,
+            "watermark": wm_before,
+            "status": status,
+        }
+
+    wm_after = advance_watermark_date(target_date)
+    issue_doc = {
+        "_id": today_str,
+        "date": today_str,
+        "cutoff_at": status["cutoff_at"],
+        "watermark_before": str(wm_before.get("watermark_date") or ""),
+        "watermark_after": str(wm_after.get("watermark_date") or ""),
+        "active_cn1000": status["active_cn1000"],
+        "eligible_total": status["eligible_total"],
+        "missing_count": status["missing_count"],
+        "missing_user_ids": status["missing_user_ids"][:200],
+        "reasons": status["reasons"],
+        "resolved": False,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    mutable = {k: v for k, v in issue_doc.items() if k not in ("_id", "created_at")}
+    db_render_daily_issues.collection.update_one(
+        {"_id": today_str},
+        {
+            "$set": mutable,
+            "$setOnInsert": {"created_at": now_iso},
+        },
+        upsert=True,
+    )
+    return {
+        "advanced": True,
+        "recorded_issue": True,
+        "issue": issue_doc,
+        "watermark": wm_after,
+        "status": status,
+    }
+
+
+def list_daily_issues(limit: int = 20, unresolved_only: bool = False) -> list[dict]:
+    query = {"resolved": False} if unresolved_only else {}
+    cursor = db_render_daily_issues.collection.find(query).sort("date", -1).limit(max(1, min(int(limit), 100)))
+    return [_serialize_doc(d) for d in cursor]
+
+
 def get_render_queue_status(limit: int = 20) -> dict:
     wm = get_watermark()
     pending_count = db_render_pending.collection.count_documents({})
@@ -1087,6 +1231,7 @@ def get_render_queue_status(limit: int = 20) -> dict:
     skip_count = db_render_skip.collection.count_documents({})
     cn1000_active = db_cn1000.collection.count_documents({"active": True})
     verified_bind = db_bind.collection.count_documents({"verify": True})
+    unresolved_issues = db_render_daily_issues.collection.count_documents({"resolved": False})
 
     def _recent(coll, sort_field):
         cursor = coll.collection.find({}).sort(sort_field, -1).limit(limit)
@@ -1100,8 +1245,10 @@ def get_render_queue_status(limit: int = 20) -> dict:
             "skip": skip_count,
             "cn1000_active": cn1000_active,
             "verified_bind": verified_bind,
+            "unresolved_issues": unresolved_issues,
         },
         "watermark": _serialize_doc(wm),
+        "daily_issues": list_daily_issues(limit=min(limit, 10)),
         "pending": _recent(db_render_pending, "created_at"),
         "rendering": _recent(db_render_rendering, "updated_at"),
         "done": _recent(db_render_done, "updated_at"),

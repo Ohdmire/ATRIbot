@@ -235,6 +235,7 @@ class TestRenderPipeline(unittest.TestCase):
         self.db_skip = FakeDB()
         self.db_watermark = FakeDB()
         self.db_oauth_state = FakeDB()
+        self.db_daily_issues = FakeDB()
 
         import ATRIlib.DB.Mongodb as mongo_mod
         import ATRIlib.Manager.CN1000Manager as cn_mod
@@ -254,6 +255,7 @@ class TestRenderPipeline(unittest.TestCase):
             patch.object(mongo_mod, "db_render_skip", self.db_skip),
             patch.object(mongo_mod, "db_render_watermark", self.db_watermark),
             patch.object(mongo_mod, "db_oauth_state", self.db_oauth_state),
+            patch.object(mongo_mod, "db_render_daily_issues", self.db_daily_issues),
             patch.object(cn_mod, "db_cn1000", self.db_cn1000),
             patch.object(cn_mod, "db_bp", self.db_bp),
             patch.object(cn_mod, "db_render_watermark", self.db_watermark),
@@ -267,6 +269,7 @@ class TestRenderPipeline(unittest.TestCase):
             patch.object(rq_mod, "db_render_done", self.db_done),
             patch.object(rq_mod, "db_render_skip", self.db_skip),
             patch.object(rq_mod, "db_render_watermark", self.db_watermark),
+            patch.object(rq_mod, "db_render_daily_issues", self.db_daily_issues),
             patch.object(rq_mod, "db_bp", self.db_bp),
             patch.object(rq_mod, "db_score", self.db_score),
             patch.object(um_mod, "db_bp", self.db_bp),
@@ -1062,6 +1065,59 @@ class TestRenderPipeline(unittest.TestCase):
         mock_bps.assert_awaited_once_with([402, 403])
         self.assertIn("合格池3人", res)
         self.assertIn("跳过已更新1个", res)
+
+    def test_verify_and_advance_watermark_holds_on_primary_and_records_issue_on_catchup(self):
+        from datetime import datetime, timedelta, timezone
+        import ATRIlib.Manager.RenderQueueManager as rq_mod
+        from ATRIlib.DB.Mongodb import BEIJING_TZ, beijing_today_str
+
+        today_str = beijing_today_str()
+        two_days_ago = (datetime.now(BEIJING_TZ) - timedelta(days=2)).strftime("%Y-%m-%d")
+        yesterday = (datetime.now(BEIJING_TZ) - timedelta(days=1)).strftime("%Y-%m-%d")
+        cutoff = datetime(2026, 12, 23, 20, 2, 0, tzinfo=timezone.utc)
+
+        self.db_watermark.collection.insert_one(
+            {"_id": "global", "watermark_date": two_days_ago, "cn1000_pp": 8000.0}
+        )
+        # Seed 1000 active CN#1000 players; user 1000 is stale!
+        for rank in range(1, 1001):
+            self.db_cn1000.collection.insert_one(
+                {"user_id": rank, "country_rank": rank, "active": True}
+            )
+            ts = "2026-12-23T20:05:00Z" if rank < 1000 else "2026-12-23T17:00:00Z"
+            self.db_bp.collection.insert_one({"id": rank, "updated_at": ts})
+
+        # 1) Primary pass (force_advance_on_issue=False): holds watermark, no issue doc yet
+        r1 = rq_mod.verify_and_advance_watermark(cutoff, force_advance_on_issue=False)
+        self.assertFalse(r1["advanced"])
+        self.assertFalse(r1["recorded_issue"])
+        self.assertEqual(rq_mod.get_watermark()["watermark_date"], two_days_ago)
+        self.assertIsNone(self.db_daily_issues.collection.find_one({"_id": today_str}))
+
+        # 2) Catch-up pass (force_advance_on_issue=True): records issue & advances watermark to yesterday
+        r2 = rq_mod.verify_and_advance_watermark(cutoff, force_advance_on_issue=True)
+        self.assertTrue(r2["advanced"])
+        self.assertTrue(r2["recorded_issue"])
+        self.assertEqual(rq_mod.get_watermark()["watermark_date"], yesterday)
+        issue = self.db_daily_issues.collection.find_one({"_id": today_str})
+        self.assertIsNotNone(issue)
+        self.assertEqual(issue["missing_count"], 1)
+        self.assertEqual(issue["missing_user_ids"], [1000])
+        self.assertEqual(issue["reasons"], ["missing_bp:1"])
+        self.assertFalse(issue["resolved"])
+        self.assertEqual(issue["watermark_before"], two_days_ago)
+        self.assertEqual(issue["watermark_after"], yesterday)
+
+        # 3) After missing player is backfilled, re-checking marks today's issue resolved=True
+        self.db_bp.collection.update_one({"id": 1000}, {"$set": {"updated_at": "2026-12-23T22:10:00Z"}})
+        r3 = rq_mod.verify_and_advance_watermark(cutoff, force_advance_on_issue=False)
+        self.assertTrue(r3["advanced"])
+        self.assertFalse(r3["recorded_issue"])
+        issue_after = self.db_daily_issues.collection.find_one({"_id": today_str})
+        self.assertTrue(issue_after["resolved"])
+        status = rq_mod.get_render_queue_status()
+        self.assertEqual(status["counts"]["unresolved_issues"], 0)
+        self.assertEqual(len(status["daily_issues"]), 1)
 
 
 if __name__ == "__main__":
