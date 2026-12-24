@@ -50,6 +50,7 @@ from ATRIlib.medal import (
 from ATRIlib.monitor import monitor_profile
 from ATRIlib.most_played import get_most_played
 from ATRIlib.myjobs import (
+    job_catchup_eligible_bps,
     job_compress_score_database,
     job_shift_database,
     job_sync_cn1000,
@@ -1054,9 +1055,9 @@ async def format_activity(group_id, group_member_list):
     return raw
 
 
-async def format_job_update_all_bind_users_info(force=False):
+async def format_job_update_all_bind_users_info(force=False, cutoff_utc=None):
 
-    raw = await job_update_all_bind_user_info(force=force)
+    raw = await job_update_all_bind_user_info(force=force, cutoff_utc=cutoff_utc)
 
     return raw
 
@@ -1075,21 +1076,26 @@ async def format_job_update_all_users_bp():
     return raw
 
 
-async def format_job_update_verified_non_cn1000_info(force=False):
+async def format_job_update_verified_non_cn1000_info(force=False, cutoff_utc=None):
 
-    return await job_update_verified_non_cn1000_info(force=force)
+    return await job_update_verified_non_cn1000_info(force=force, cutoff_utc=cutoff_utc)
 
 
-async def format_job_update_all_bind_users_bp(force=False):
+async def format_job_catchup_eligible_bp(force=False, cutoff_utc=None):
 
-    raw = await job_update_all_bind_user_bps(force=force)
+    return await job_catchup_eligible_bps(force=force, cutoff_utc=cutoff_utc)
+
+
+async def format_job_update_all_bind_users_bp(force=False, cutoff_utc=None):
+
+    raw = await job_update_all_bind_user_bps(force=force, cutoff_utc=cutoff_utc)
 
     return raw
 
 
-async def format_job_update_cn1000_remaining_bp(force=False):
+async def format_job_update_cn1000_remaining_bp(force=False, cutoff_utc=None):
 
-    raw = await job_update_cn1000_remaining_bps(force=force)
+    raw = await job_update_cn1000_remaining_bps(force=force, cutoff_utc=cutoff_utc)
 
     return raw
 

@@ -49,6 +49,15 @@ def beijing_day_start_utc(date_str: str | None = None) -> datetime:
     return bj_start.astimezone(timezone.utc)
 
 
+def latest_beijing_schedule_utc(hour: int = 4, minute: int = 2) -> datetime:
+    """返回最近一次（<= 当前时间）的北京每日定时点对应的 UTC datetime（整秒）。"""
+    now_bj = utc_now().astimezone(BEIJING_TZ)
+    target_bj = now_bj.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if now_bj < target_bj:
+        target_bj -= timedelta(days=1)
+    return target_bj.astimezone(timezone.utc)
+
+
 class Mongodb:
     def __init__(self, collection_name):
         if mongodb_uri not in _clients:

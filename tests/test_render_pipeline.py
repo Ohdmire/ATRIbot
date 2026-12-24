@@ -858,6 +858,137 @@ class TestRenderPipeline(unittest.TestCase):
         res = asyncio.run(ns["format_qq_verify"](9999999999))
         self.assertEqual(res, "")
 
+    def test_cn1000_remaining_bp_uses_run_start_cutoff(self):
+        # Simulate job starting at 04:02 Beijing time (2026-12-23T20:02:00Z).
+        # Player 1 updated at 01:00 Beijing time (17:00Z) -> same day, BEFORE cutoff -> must be included!
+        # Player 2 updated at 04:02:00 Beijing time (20:02:00Z, exact same second) -> must be skipped!
+        # Player 3 updated at 04:03:00 Beijing time (20:03:00Z) -> AFTER cutoff -> must be skipped!
+        # Player 4 has no bp doc -> must be included!
+        from datetime import datetime, timezone
+        import ATRIlib.Manager.CN1000Manager as cn_mod
+
+        run_started = datetime(2026, 12, 23, 20, 2, 0, 750000, tzinfo=timezone.utc)
+        for rank, uid in ((1, 201), (2, 202), (3, 203), (4, 204)):
+            self.db_cn1000.collection.insert_one(
+                {"user_id": uid, "country_rank": rank, "active": True}
+            )
+        self.db_bp.collection.insert_one({"id": 201, "updated_at": "2026-12-23T17:00:00Z"})
+        self.db_bp.collection.insert_one({"id": 202, "updated_at": "2026-12-23T20:02:00Z"})
+        self.db_bp.collection.insert_one({"id": 203, "updated_at": "2026-12-23T20:03:00Z"})
+
+        with patch.object(cn_mod, "db_cn1000", self.db_cn1000), \
+             patch.object(cn_mod, "db_bp", self.db_bp):
+            remaining = cn_mod.get_remaining_cn1000_user_ids_for_bp(cutoff_utc=run_started)
+        self.assertEqual(remaining, [201, 204])
+
+    def test_bind_jobs_use_run_start_cutoff(self):
+        from datetime import datetime, timezone
+        from unittest.mock import AsyncMock
+        import ATRIlib.myjobs as myjobs
+
+        run_started = datetime(2026, 12, 23, 20, 2, 0, 500000, tzinfo=timezone.utc)
+        self.db_bind.collection.insert_one({"id": 1, "user_id": 301})
+        self.db_bind.collection.insert_one({"id": 2, "user_id": 302})
+        self.db_bind.collection.insert_one({"id": 3, "user_id": 303})
+
+        # 301 updated earlier the same Beijing day (01:00 CST) -> must be updated!
+        # 302 updated at exact run start second -> skipped!
+        # 303 updated after run start -> skipped!
+        self.db_bp.collection.insert_one({"id": 301, "updated_at": "2026-12-23T17:00:00Z"})
+        self.db_bp.collection.insert_one({"id": 302, "updated_at": "2026-12-23T20:02:00Z"})
+        self.db_bp.collection.insert_one({"id": 303, "updated_at": "2026-12-23T20:02:30Z"})
+        self.db_user.collection.insert_one({"id": 301, "updated_at": "2026-12-23T17:00:00Z"})
+        self.db_user.collection.insert_one({"id": 302, "updated_at": "2026-12-23T20:02:00Z"})
+        self.db_user.collection.insert_one({"id": 303, "updated_at": "2026-12-23T20:02:30Z"})
+
+        mock_bps = AsyncMock(return_value="bp_ok")
+        mock_info = AsyncMock(return_value="info_ok")
+        with patch.object(myjobs, "db_bind", self.db_bind), \
+             patch.object(myjobs, "db_bp", self.db_bp), \
+             patch.object(myjobs, "db_user", self.db_user), \
+             patch.object(myjobs, "multi_update_users_bps_async", mock_bps), \
+             patch.object(myjobs, "multi_update_users_info_async", mock_info):
+            bp_res = asyncio.run(
+                myjobs.job_update_all_bind_user_bps.__wrapped__(cutoff_utc=run_started)
+            )
+            info_res = asyncio.run(
+                myjobs.job_update_all_bind_user_info.__wrapped__(cutoff_utc=run_started)
+            )
+
+        mock_bps.assert_awaited_once_with([301])
+        mock_info.assert_awaited_once_with([301])
+        self.assertIn("跳过本次已更新2个", bp_res)
+        self.assertIn("跳过本次已更新2个", info_res)
+
+    def test_latest_beijing_schedule_utc(self):
+        from datetime import datetime, timezone
+        import ATRIlib.DB.Mongodb as mongo_mod
+
+        # 06:00 CST (2026-12-23T22:00:00Z) -> today 04:02 CST (2026-12-23T20:02:00Z)
+        with patch.object(mongo_mod, "utc_now", return_value=datetime(2026, 12, 23, 22, 0, 0, tzinfo=timezone.utc)):
+            self.assertEqual(
+                mongo_mod.latest_beijing_schedule_utc(4, 2),
+                datetime(2026, 12, 23, 20, 2, 0, tzinfo=timezone.utc),
+            )
+        # 02:00 CST (2026-12-23T18:00:00Z) -> yesterday 04:02 CST (2026-12-22T20:02:00Z)
+        with patch.object(mongo_mod, "utc_now", return_value=datetime(2026, 12, 23, 18, 0, 0, tzinfo=timezone.utc)):
+            self.assertEqual(
+                mongo_mod.latest_beijing_schedule_utc(4, 2),
+                datetime(2026, 12, 22, 20, 2, 0, tzinfo=timezone.utc),
+            )
+
+    def test_catchup_eligible_bps_retries_only_stale_eligible_users(self):
+        from datetime import datetime, timezone
+        from unittest.mock import AsyncMock
+        import ATRIlib.myjobs as myjobs
+
+        # 04:02 CST = 2026-12-23T20:02:00Z
+        cutoff = datetime(2026, 12, 23, 20, 2, 0, tzinfo=timezone.utc)
+        self.db_watermark.collection.insert_one({"_id": "global", "cn1000_pp": 8000.0})
+
+        # A (401): CN#1000 updated at 04:05 CST -> skipped
+        # B (402): CN#1000 stale (01:00 CST) -> retried!
+        self.db_cn1000.collection.insert_one({"user_id": 401, "country_rank": 1, "active": True})
+        self.db_cn1000.collection.insert_one({"user_id": 402, "country_rank": 2, "active": True})
+        # C (403): non-CN#1000 verify=True, pp=9000 (>8000), stale bp -> retried!
+        # D (404): non-CN#1000 verify=True, pp=7000 (<=8000), stale bp -> excluded!
+        # E (405): non-CN#1000 verify=False, pp=9500 (>8000), stale bp -> excluded!
+        self.db_bind.collection.insert_one({"id": 10, "user_id": 403, "verify": True})
+        self.db_bind.collection.insert_one({"id": 11, "user_id": 404, "verify": True})
+        self.db_bind.collection.insert_one({"id": 12, "user_id": 405, "verify": False})
+
+        self.db_user.collection.insert_one({"id": 403, "statistics": {"pp": 9000.0}, "updated_at": "2026-12-23T20:03:00Z"})
+        self.db_user.collection.insert_one({"id": 404, "statistics": {"pp": 7000.0}, "updated_at": "2026-12-23T17:00:00Z"})
+        self.db_user.collection.insert_one({"id": 405, "statistics": {"pp": 9500.0}, "updated_at": "2026-12-23T17:00:00Z"})
+
+        self.db_bp.collection.insert_one({"id": 401, "updated_at": "2026-12-23T20:05:00Z"})
+        self.db_bp.collection.insert_one({"id": 402, "updated_at": "2026-12-23T17:00:00Z"})
+        self.db_bp.collection.insert_one({"id": 403, "updated_at": "2026-12-23T17:00:00Z"})
+        self.db_bp.collection.insert_one({"id": 404, "updated_at": "2026-12-23T17:00:00Z"})
+        self.db_bp.collection.insert_one({"id": 405, "updated_at": "2026-12-23T17:00:00Z"})
+
+        mock_bps = AsyncMock(return_value="catchup_ok")
+        mock_info = AsyncMock(return_value="info_ok")
+        mock_sync = AsyncMock(return_value={})
+        with patch.object(myjobs, "db_cn1000", self.db_cn1000), \
+             patch.object(myjobs, "db_bind", self.db_bind), \
+             patch.object(myjobs, "db_user", self.db_user), \
+             patch.object(myjobs, "db_bp", self.db_bp), \
+             patch.object(myjobs, "get_watermark", return_value={"cn1000_pp": 8000.0}), \
+             patch.object(myjobs, "sync_cn1000", mock_sync), \
+             patch.object(myjobs, "multi_update_users_info_async", mock_info), \
+             patch.object(myjobs, "multi_update_users_bps_async", mock_bps):
+            res = asyncio.run(myjobs.job_catchup_eligible_bps.__wrapped__(cutoff_utc=cutoff))
+
+        # active_cn1000 == 2 < 1000 triggers safety sync_cn1000(full_refresh=True)
+        mock_sync.assert_awaited_once_with(full_refresh=True)
+        # Only non-CN#1000 verified user 404 had stale user.updated_at (403 already fresh at 20:03Z)
+        mock_info.assert_awaited_once_with([404])
+        # Only CN#1000 stale user 402 and eligible verified user 403 have their BPs retried!
+        mock_bps.assert_awaited_once_with([402, 403])
+        self.assertIn("合格池3人", res)
+        self.assertIn("跳过已更新1个", res)
+
 
 if __name__ == "__main__":
     unittest.main()

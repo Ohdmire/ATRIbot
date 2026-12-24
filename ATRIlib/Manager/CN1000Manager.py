@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import datetime
 from typing import Awaitable, Callable, Optional
 
 from pymongo import UpdateOne
@@ -10,6 +11,7 @@ from ATRIlib.DB.Mongodb import (
     db_cn1000,
     db_render_watermark,
     parse_api_utc,
+    utc_now,
     utc_now_iso,
 )
 
@@ -167,9 +169,11 @@ async def sync_cn1000(
 
 
 def get_remaining_cn1000_user_ids_for_bp(
-    today_str: Optional[str] = None, force: bool = False
+    today_str: Optional[str] = None,
+    force: bool = False,
+    cutoff_utc: Optional[datetime] = None,
 ) -> list[int]:
-    """返回今日(UTC+8)尚未更新 BP 的 CN#1000 活跃玩家 ID（统一以 bp.updated_at 判断）。"""
+    """返回在 cutoff_utc 之前尚未更新 BP 的 CN#1000 活跃玩家 ID（默认以本次调用起始时间 utc_now 为基准，统一以 bp.updated_at 判断）。"""
     docs = list(
         db_cn1000.collection.find(
             {"active": True},
@@ -180,7 +184,14 @@ def get_remaining_cn1000_user_ids_for_bp(
     if force or not all_ids:
         return all_ids
 
-    cutoff_utc = beijing_day_start_utc(today_str)
+    if cutoff_utc is not None:
+        effective_cutoff = parse_api_utc(cutoff_utc) or utc_now()
+    elif today_str is not None:
+        effective_cutoff = beijing_day_start_utc(today_str)
+    else:
+        effective_cutoff = utc_now()
+    effective_cutoff = effective_cutoff.replace(microsecond=0)
+
     already_updated_cursor = db_bp.collection.find(
         {"id": {"$in": all_ids}},
         {"id": 1, "updated_at": 1},
@@ -189,6 +200,6 @@ def get_remaining_cn1000_user_ids_for_bp(
     for d in already_updated_cursor:
         uid = d.get("id")
         upd_dt = parse_api_utc(d.get("updated_at"))
-        if uid and upd_dt is not None and upd_dt >= cutoff_utc:
+        if uid and upd_dt is not None and upd_dt >= effective_cutoff:
             already_updated.add(int(uid))
     return [uid for uid in all_ids if uid not in already_updated]

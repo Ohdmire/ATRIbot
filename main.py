@@ -18,7 +18,7 @@ from six import BytesIO
 import ATRIproxy
 from ATRIlib.Config import config as app_config
 from ATRIlib.Config import path_config
-from ATRIlib.DB.Mongodb import ensure_render_and_cn1000_indexes
+from ATRIlib.DB.Mongodb import ensure_render_and_cn1000_indexes, utc_now
 from ATRIlib.DB.pipeline_yearly import precompute_yearly_stats
 from ATRIlib.Manager.OAuthManager import create_osu_oauth_login
 from ATRIlib.oauth_public import build_oauth_public_app, render_oauth_callback_html
@@ -138,6 +138,14 @@ async def job_sync_cn1000_scheduled():
         logging.error(f"定时同步 CN#1000 失败: {type(e)} {e}")
 
 
+async def job_catchup_eligible_bp_scheduled():
+    try:
+        result = await ATRIproxy.format_job_catchup_eligible_bp()
+        logging.info(f"定时补漏 CN#1000+高PP认证玩家 BP 完成: {result}")
+    except Exception as e:
+        logging.error(f"定时补漏 CN#1000+高PP认证玩家 BP 失败: {type(e)} {e}")
+
+
 async def job_reclaim_expired_render_tasks():
     try:
         result = reclaim_expired_render_tasks()
@@ -231,6 +239,14 @@ async def app_lifespan(app: FastAPI):
         max_instances=1,
         coalesce=True,
     )  # 每天定时更新medal数据
+    scheduler.add_job(
+        job_catchup_eligible_bp_scheduled,
+        trigger="cron",
+        hour=6,
+        minute=0,
+        max_instances=1,
+        coalesce=True,
+    )  # 每天 06:00 补漏 CN#1000 + (verify 且 pp > cn1000) 在 04:02 主更新中因网络异常漏掉的玩家
     scheduler.add_job(
         job_reclaim_expired_render_tasks,
         trigger="interval",
@@ -810,19 +826,20 @@ async def fetch_changelog(item: ItemN):
 
 @app.api_route("/job/update_bind_all", methods=["GET", "POST"])
 async def job_update_bind_all():
+    run_started_utc = utc_now().replace(microsecond=0)
     task0 = await ATRIproxy.format_job_update_verified_non_cn1000_info()
-    task1 = await ATRIproxy.format_job_update_all_bind_users_bp()
-    # 延迟30s 后增量补刷剩余 CN#1000 玩家 BP（自动跳过 bind 阶段已更新用户）
+    task1 = await ATRIproxy.format_job_update_all_bind_users_bp(cutoff_utc=run_started_utc)
+    # 延迟30s 后增量补刷剩余 CN#1000 玩家 BP（自动跳过本次更新启动后已更新用户）
     await asyncio.sleep(30)
-    task2 = await ATRIproxy.format_job_update_cn1000_remaining_bp()
+    task2 = await ATRIproxy.format_job_update_cn1000_remaining_bp(cutoff_utc=run_started_utc)
     try:
         wm = advance_watermark_date()
         logging.info(f"日期水位线已推进至: {wm.get('watermark_date')}")
     except Exception as e:
         logging.warning(f"推进日期水位线失败: {type(e)} {e}")
-    # 延迟1min 后再刷新全量绑定用户 info，避免拖慢 BP1 入队
+    # 延迟1min 后再刷新全量绑定用户 info（自动跳过本次更新启动后已更新用户，避免拖慢 BP1 入队）
     await asyncio.sleep(60)
-    task3 = await ATRIproxy.format_job_update_all_bind_users_info()
+    task3 = await ATRIproxy.format_job_update_all_bind_users_info(cutoff_utc=run_started_utc)
     return "\n".join([str(task0), str(task1), str(task2), str(task3)])
 
 
@@ -838,6 +855,12 @@ async def trigger_sync_cn1000(full: bool = False):
 @app.post("/job/update_cn1000_bp", dependencies=[Depends(_verify_render_token)])
 async def trigger_update_cn1000_bp(force: bool = False):
     result = await ATRIproxy.format_job_update_cn1000_remaining_bp(force=force)
+    return JSONResponse({"result": result})
+
+
+@app.post("/job/catchup_eligible_bp", dependencies=[Depends(_verify_render_token)])
+async def trigger_catchup_eligible_bp(force: bool = False):
+    result = await ATRIproxy.format_job_catchup_eligible_bp(force=force)
     return JSONResponse({"result": result})
 
 
