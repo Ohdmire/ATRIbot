@@ -117,7 +117,7 @@ docker compose up -d --build
   ```bash
   MONGO_URI='mongodb://127.0.0.1:27017/osu' .venv/bin/python scripts/build_yearly_indexes.py
   ```
-- **手动预计算年度统计**（默认每年 12月24日–次年1月7日每日 `08:30` 自动执行）：
+- **手动预计算年度统计**（默认每年 12月24日–次年1月1日每日 `08:30` 自动执行）：
   ```bash
   MONGO_URI='mongodb://127.0.0.1:27017/osu' .venv/bin/python scripts/precompute_yearly_stats.py --workers 2
   ```

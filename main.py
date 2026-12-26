@@ -181,7 +181,7 @@ def build_yearly_precompute_trigger():
             ),
             CronTrigger(
                 month=1,
-                day="1-7",
+                day=1,
                 hour=8,
                 minute=30,
                 timezone=BEIJING_TZ,
@@ -315,7 +315,7 @@ async def app_lifespan(app: FastAPI):
         kwargs={"workers": 2},
         max_instances=1,
         coalesce=True,
-    )  # 仅在每年12月24日-次年1月7日每天08:30预计算绑定用户的年度统计，过期后不再执行
+    )  # 仅在每年12月24日-次年1月1日每天08:30预计算绑定用户的年度统计，1月1日完成最终汇总后不再执行
     scheduler.start()
 
     oauth_server = None

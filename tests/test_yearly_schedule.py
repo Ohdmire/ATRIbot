@@ -57,26 +57,38 @@ class TestYearlyOpenWindow(unittest.TestCase):
             with self.subTest(dt=dt):
                 self.assertEqual(py_mod.get_yearly_target_year(dt), expected)
 
+    def test_is_yearly_precompute_open_boundaries(self):
+        cases = [
+            (datetime(2026, 12, 23, 23, 59, 59, tzinfo=BJ), False),
+            (datetime(2026, 12, 24, 0, 0, 0, tzinfo=BJ), True),
+            (datetime(2026, 12, 31, 23, 59, 59, tzinfo=BJ), True),
+            (datetime(2027, 1, 1, 8, 30, 0, tzinfo=BJ), True),
+            (datetime(2027, 1, 1, 23, 59, 59, tzinfo=BJ), True),
+            (datetime(2027, 1, 2, 0, 0, 0, tzinfo=BJ), False),
+            (datetime(2027, 1, 7, 8, 30, 0, tzinfo=BJ), False),
+        ]
+        for dt, expected in cases:
+            with self.subTest(dt=dt):
+                self.assertEqual(py_mod.is_yearly_precompute_open(dt), expected)
+
     def test_precompute_if_open_guards_and_target_year(self):
         with patch.object(py_mod, "precompute_yearly_stats", return_value=42) as mock_precompute:
-            self.assertEqual(
-                py_mod.precompute_yearly_stats_if_open(
-                    workers=2, now=datetime(2026, 12, 23, 8, 30, tzinfo=BJ)
-                ),
-                0,
-            )
-            self.assertEqual(
-                py_mod.precompute_yearly_stats_if_open(
-                    workers=2, now=datetime(2027, 1, 8, 8, 30, tzinfo=BJ)
-                ),
-                0,
-            )
+            for dt in (
+                datetime(2026, 12, 23, 8, 30, tzinfo=BJ),
+                datetime(2027, 1, 2, 8, 30, tzinfo=BJ),
+                datetime(2027, 1, 7, 8, 30, tzinfo=BJ),
+                datetime(2027, 1, 8, 8, 30, tzinfo=BJ),
+            ):
+                self.assertEqual(
+                    py_mod.precompute_yearly_stats_if_open(workers=2, now=dt),
+                    0,
+                )
             mock_precompute.assert_not_called()
 
             for dt in (
                 datetime(2026, 12, 24, 8, 30, tzinfo=BJ),
+                datetime(2026, 12, 31, 8, 30, tzinfo=BJ),
                 datetime(2027, 1, 1, 8, 30, tzinfo=BJ),
-                datetime(2027, 1, 7, 8, 30, tzinfo=BJ),
             ):
                 mock_precompute.reset_mock()
                 res = py_mod.precompute_yearly_stats_if_open(workers=2, now=dt)
@@ -185,7 +197,7 @@ class TestYearlySchedulerTrigger(unittest.TestCase):
         trigger = main_mod.build_yearly_precompute_trigger()
         cur = datetime(2026, 12, 23, 0, 0, 0, tzinfo=BJ)
         fires = []
-        for _ in range(16):
+        for _ in range(10):
             nxt = trigger.get_next_fire_time(None if not fires else fires[-1], cur)
             fires.append(nxt)
             cur = nxt + timedelta(seconds=1)
@@ -193,9 +205,8 @@ class TestYearlySchedulerTrigger(unittest.TestCase):
         expected = [
             datetime(2026, 12, d, 8, 30, 0, tzinfo=BJ) for d in range(24, 32)
         ] + [
-            datetime(2027, 1, d, 8, 30, 0, tzinfo=BJ) for d in range(1, 8)
-        ] + [
-            datetime(2027, 12, 24, 8, 30, 0, tzinfo=BJ)
+            datetime(2027, 1, 1, 8, 30, 0, tzinfo=BJ),
+            datetime(2027, 12, 24, 8, 30, 0, tzinfo=BJ),
         ]
         self.assertEqual(fires, expected)
 

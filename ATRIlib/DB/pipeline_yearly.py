@@ -14,6 +14,8 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 # 年度总结开放窗口：北京时间每年 12 月 24 日至次年 1 月 7 日（含首尾）
 YEARLY_OPEN_START = (12, 24)
 YEARLY_OPEN_END = (1, 7)
+# 定时预计算窗口：12 月 24 日至次年 1 月 1 日（1 月 1 日 08:30 为上一年度最终全量汇总，之后不再定时执行）
+YEARLY_PRECOMPUTE_END = (1, 1)
 YEARLY_CLOSED_MESSAGE = "年度总结仅在每年12月24日至次年1月7日开放哦"
 
 
@@ -29,6 +31,12 @@ def is_yearly_open(now=None) -> bool:
     dt = _to_beijing_time(now)
     md = (dt.month, dt.day)
     return md >= YEARLY_OPEN_START or md <= YEARLY_OPEN_END
+
+
+def is_yearly_precompute_open(now=None) -> bool:
+    dt = _to_beijing_time(now)
+    md = (dt.month, dt.day)
+    return md >= YEARLY_OPEN_START or md <= YEARLY_PRECOMPUTE_END
 
 
 def ensure_yearly_open(now=None) -> datetime:
@@ -414,10 +422,10 @@ def precompute_yearly_stats(user_ids=None, workers=4, year=None):
 
 
 def precompute_yearly_stats_if_open(user_ids=None, workers=4, now=None):
-    """仅在年度总结开放窗口（12月24日-次年1月7日）内执行预计算。"""
+    """仅在年度统计预计算窗口（12月24日-次年1月1日）内执行预计算。"""
     dt = _to_beijing_time(now)
-    if not is_yearly_open(dt):
-        logging.info("当前不在年度总结开放时间（12月24日-次年1月7日），跳过年度统计预计算")
+    if not is_yearly_precompute_open(dt):
+        logging.info("当前不在年度统计预计算时间（12月24日-次年1月1日），跳过年度统计预计算")
         return 0
     return precompute_yearly_stats(
         user_ids=user_ids,
