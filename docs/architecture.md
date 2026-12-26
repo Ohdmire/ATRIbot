@@ -74,7 +74,7 @@ ATRIbot 采用「HTTP 路由层 → 代理编排层 → 核心业务库」的三
 | 每日 `04:10` | `job_update_medals` | 同步最新 Osekai 奖牌数据与中文翻译（不走 osu! API） |
 | 每 `5` 分钟 | `job_reclaim_expired_render_tasks` | 看门狗回收超时渲染租约 |
 | 每 `1` 小时 | `ATRIproxy.cleanup_brk_cache` | 清理 `brkup` 冷却缓存 |
-| 每日 `05:30` | `precompute_yearly_stats(workers=2)` | 预计算所有绑定用户的年度统计（错开子模块 `05:00` 推成绩） |
+| 每年 12月24日–次年1月7日 每日 `08:30` | `job_precompute_yearly_stats_scheduled` | 仅在开放窗口内预计算所有绑定用户的年度统计（过期后不再执行） |
 
 > 与 `ATRIbot_submodule_score` 定时错开：子模块在 `02:00, 08:00, 14:00, 20:00`（6h 间隔）抓取成绩、在 `03:00` 记录 `user_daily`，在 `05:00` 推送远程成绩，在 `07:00, 15:00, 23:00` 同步 `bind` 表，两个应用各自强制全局 `<= 60 req/min` osu! API 限速且 API 窗口互不重叠。
 

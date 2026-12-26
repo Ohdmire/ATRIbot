@@ -11,10 +11,42 @@ TOP_LIMIT = 10
 VALID_RANKS = ["XH", "X", "SH", "S", "A", "B", "C", "D"]
 
 BEIJING_TZ = timezone(timedelta(hours=8))
+# 年度总结开放窗口：北京时间每年 12 月 24 日至次年 1 月 7 日（含首尾）
+YEARLY_OPEN_START = (12, 24)
+YEARLY_OPEN_END = (1, 7)
+YEARLY_CLOSED_MESSAGE = "年度总结仅在每年12月24日至次年1月7日开放哦"
 
 
-def _current_year():
-    return datetime.now(BEIJING_TZ).year
+def _to_beijing_time(now=None):
+    if now is None:
+        return datetime.now(BEIJING_TZ)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=BEIJING_TZ)
+    return now.astimezone(BEIJING_TZ)
+
+
+def is_yearly_open(now=None) -> bool:
+    dt = _to_beijing_time(now)
+    md = (dt.month, dt.day)
+    return md >= YEARLY_OPEN_START or md <= YEARLY_OPEN_END
+
+
+def ensure_yearly_open(now=None) -> datetime:
+    dt = _to_beijing_time(now)
+    if not is_yearly_open(dt):
+        raise ValueError(YEARLY_CLOSED_MESSAGE)
+    return dt
+
+
+def get_yearly_target_year(now=None) -> int:
+    dt = _to_beijing_time(now)
+    if (dt.month, dt.day) <= YEARLY_OPEN_END:
+        return dt.year - 1
+    return dt.year
+
+
+def _current_year(now=None):
+    return get_yearly_target_year(now)
 
 
 def _year_range(year):
@@ -309,18 +341,20 @@ def _save_user_stats(user_id, year, raw):
     return doc
 
 
-def refresh_user_yearly_stats(user_id):
-    """重新计算某个用户当年的统计并写回，接口手动触发用。"""
-    year = _current_year()
+def refresh_user_yearly_stats(user_id, year=None):
+    """重新计算某个用户指定（默认目标）年份的统计并写回，接口手动触发用。"""
+    if year is None:
+        year = get_yearly_target_year()
     raw = _compute_user_yearly_pass_stats(user_id, year)
     if raw is None:
         return None
     return _save_user_stats(user_id, year, raw)
 
 
-def get_user_yearly_pass_stats(user_id):
+def get_user_yearly_pass_stats(user_id, year=None):
     """个人年度统计：优先读预计算表，没有就现算并写回。"""
-    year = _current_year()
+    if year is None:
+        year = get_yearly_target_year()
     # maps 只有群年度合并才用得到，mods 用 $slice 在数据库侧截断前 8 条
     doc = db_yearly_stats.collection.find_one(
         {"_id": _stats_id(user_id, year)},
@@ -330,15 +364,16 @@ def get_user_yearly_pass_stats(user_id):
         summary = doc.get("summary") or []
         if not summary or "lazer_count" in summary[0]:
             return doc
-    doc = refresh_user_yearly_stats(user_id)
+    doc = refresh_user_yearly_stats(user_id, year=year)
     if doc:
         doc = {**doc, "mods": (doc.get("mods") or [])[:8]}
     return doc
 
 
-def precompute_yearly_stats(user_ids=None, workers=4):
-    """预计算所有绑定用户当年的年度统计，供个人/群年度直接读取。"""
-    year = _current_year()
+def precompute_yearly_stats(user_ids=None, workers=4, year=None):
+    """预计算所有绑定用户指定（默认目标）年份的年度统计，供个人/群年度直接读取。"""
+    if year is None:
+        year = get_yearly_target_year()
     if user_ids is None:
         user_ids = [
             item["user_id"]
@@ -376,6 +411,19 @@ def precompute_yearly_stats(user_ids=None, workers=4):
 
     logging.info(f"{year} 年年度统计预计算完成，共 {done} 人，失败 {failed}")
     return done - failed
+
+
+def precompute_yearly_stats_if_open(user_ids=None, workers=4, now=None):
+    """仅在年度总结开放窗口（12月24日-次年1月7日）内执行预计算。"""
+    dt = _to_beijing_time(now)
+    if not is_yearly_open(dt):
+        logging.info("当前不在年度总结开放时间（12月24日-次年1月7日），跳过年度统计预计算")
+        return 0
+    return precompute_yearly_stats(
+        user_ids=user_ids,
+        workers=workers,
+        year=get_yearly_target_year(dt),
+    )
 
 
 def get_group_user_ids(group_id):
@@ -515,12 +563,13 @@ def _merge_user_stats(docs):
     }
 
 
-def get_group_yearly_pass_stats(user_ids):
+def get_group_yearly_pass_stats(user_ids, year=None):
     user_ids = list(dict.fromkeys(user_ids))
     if not user_ids:
         return None
 
-    year = _current_year()
+    if year is None:
+        year = get_yearly_target_year()
     docs = _load_stats(user_ids, year)
 
     # 预计算表里没有的，或缺少客户端统计的旧文档，现算并补进去

@@ -27,6 +27,7 @@ from ATRIlib.bpsim import calculate_bpsim
 from ATRIlib.changelog import calculate_changelog_draw, get_changelog_status
 from ATRIlib.choke import calculate_choke_pp
 from ATRIlib.DB.pipeline_medal import get_user_special_medal_list_from_db
+from ATRIlib.DB.pipeline_yearly import ensure_yearly_open
 from ATRIlib.DRAW.draw_grouppp import draw_grouppp
 from ATRIlib.DRAW.draw_medal import draw_special_medal
 from ATRIlib.finddiff import find_diff, find_diff_details
@@ -800,6 +801,7 @@ async def format_special_medal(qq_id, osuname):
 
 
 async def format_yearly(qq_id, osuname):
+    ensure_yearly_open()
     userstruct = await get_userstruct_automatically(qq_id, osuname)
 
     # 纯聚合，不做 bp 刷新，尽量快
@@ -807,11 +809,12 @@ async def format_yearly(qq_id, osuname):
 
 
 async def format_yearly_group(group_id):
-
+    ensure_yearly_open()
     return await calculate_group_yearly(group_id)
 
 
 async def refresh_yearly(qq_id, osuname):
+    ensure_yearly_open()
     userstruct = await get_userstruct_automatically(qq_id, osuname)
     return await refresh_user_yearly(userstruct)
 

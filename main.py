@@ -10,6 +10,8 @@ from typing import Optional
 
 import uvicorn
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.combining import OrTrigger
+from apscheduler.triggers.cron import CronTrigger
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
@@ -23,7 +25,7 @@ from ATRIlib.DB.Mongodb import (
     latest_beijing_schedule_utc,
     utc_now,
 )
-from ATRIlib.DB.pipeline_yearly import precompute_yearly_stats
+from ATRIlib.DB.pipeline_yearly import BEIJING_TZ, precompute_yearly_stats_if_open
 from ATRIlib.Manager.OAuthManager import create_osu_oauth_login
 from ATRIlib.oauth_public import build_oauth_public_app, render_oauth_callback_html
 from ATRIlib.Manager.RenderQueueManager import (
@@ -167,6 +169,31 @@ async def job_catchup_eligible_bp_scheduled():
         logging.warning(f"06:00 校验/推进水位线失败: {type(e)} {e}")
 
 
+def build_yearly_precompute_trigger():
+    return OrTrigger(
+        [
+            CronTrigger(
+                month=12,
+                day="24-31",
+                hour=8,
+                minute=30,
+                timezone=BEIJING_TZ,
+            ),
+            CronTrigger(
+                month=1,
+                day="1-7",
+                hour=8,
+                minute=30,
+                timezone=BEIJING_TZ,
+            ),
+        ]
+    )
+
+
+def job_precompute_yearly_stats_scheduled(workers=2):
+    return precompute_yearly_stats_if_open(workers=workers)
+
+
 async def job_reclaim_expired_render_tasks():
     try:
         result = reclaim_expired_render_tasks()
@@ -283,14 +310,12 @@ async def app_lifespan(app: FastAPI):
         coalesce=True,
     )  # 定时清理brk缓存
     scheduler.add_job(
-        precompute_yearly_stats,
-        trigger="cron",
-        hour=8,
-        minute=30,
+        job_precompute_yearly_stats_scheduled,
+        trigger=build_yearly_precompute_trigger(),
         kwargs={"workers": 2},
         max_instances=1,
         coalesce=True,
-    )  # 每天预计算绑定用户的年度统计（错开04:02 update_bind_all 与05:00子模块推成绩）
+    )  # 仅在每年12月24日-次年1月7日每天08:30预计算绑定用户的年度统计，过期后不再执行
     scheduler.start()
 
     oauth_server = None

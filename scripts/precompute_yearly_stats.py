@@ -19,13 +19,14 @@ from ATRIlib.DB.pipeline_yearly import precompute_yearly_stats
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--year", type=int, default=None)
     args = parser.parse_args()
 
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
     started = time.monotonic()
-    total = precompute_yearly_stats(workers=args.workers)
+    total = precompute_yearly_stats(workers=args.workers, year=args.year)
     logging.info("完成 %s 人，耗时 %.1fs", total, time.monotonic() - started)
     return 0
 

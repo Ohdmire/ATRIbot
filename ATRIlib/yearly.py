@@ -6,10 +6,13 @@ from datetime import datetime, timedelta, timezone
 from ATRIlib.API.PPYapiv2 import get_beatmap_info
 from ATRIlib.Config import path_config
 from ATRIlib.DB.pipeline_yearly import (
+    _to_beijing_time,
+    ensure_yearly_open,
     get_group_user_ids,
     get_group_yearly_pass_stats,
     get_user_yearly_pass_stats,
     get_users_info,
+    get_yearly_target_year,
     refresh_user_yearly_stats,
 )
 from ATRIlib.DRAW.draw_yearly_html import draw_yearly_group_html, draw_yearly_html
@@ -25,10 +28,12 @@ GROUP_TOP_N = 10
 _beatmap_info_cache = {}
 
 
-def _cache_path(kind, ident):
-    """当日缓存文件，例如 group_123_2026_20261204.jpg（年份固定取当前年）"""
-    now = datetime.now(BEIJING_TZ)
-    return path_config.yearly_result_path / f"{kind}_{ident}_{now.year}_{now:%Y%m%d}.jpg"
+def _cache_path(kind, ident, year=None, now=None):
+    """当日缓存文件，例如 group_123_2026_20270103.jpg（年份取统计目标年）"""
+    now = _to_beijing_time(now)
+    if year is None:
+        year = get_yearly_target_year(now)
+    return path_config.yearly_result_path / f"{kind}_{ident}_{year}_{now:%Y%m%d}.jpg"
 
 
 def _read_image(path):
@@ -46,8 +51,8 @@ def _cleanup_old(pattern, keep_path):
                 logging.warning(f"清理旧的年度缓存失败 {old_file}: {e}")
 
 
-def _current_year():
-    return datetime.now(BEIJING_TZ).year
+def _current_year(now=None):
+    return get_yearly_target_year(now)
 
 
 async def _fetch_beatmap_info(beatmap_id):
@@ -165,18 +170,19 @@ def _iso_to_date(value):
         return str(value)[:10]
 
 
-async def calculate_user_yearly(userstruct):
+async def calculate_user_yearly(userstruct, now=None):
 
+    now = ensure_yearly_open(now)
     user_id = userstruct["id"]
-    year = _current_year()
-    cache_path = _cache_path("user", user_id)
+    year = get_yearly_target_year(now)
+    cache_path = _cache_path("user", user_id, year=year, now=now)
 
     if cache_path.exists():
         logging.info(f"命中个人年度总结当日缓存: {cache_path}")
         return _read_image(cache_path)
 
     # 只读一条预计算文档(毫秒级)，直接同步读即可
-    raw = get_user_yearly_pass_stats(user_id)
+    raw = get_user_yearly_pass_stats(user_id, year=year)
     summary = _first(raw["summary"]) if raw else None
 
     if not summary or summary["count"] == 0:
@@ -287,22 +293,25 @@ async def calculate_user_yearly(userstruct):
     return img
 
 
-async def refresh_user_yearly(userstruct):
-    """手动触发：重算该用户当年统计，丢掉当天图片缓存后重新渲染。"""
+async def refresh_user_yearly(userstruct, now=None):
+    """手动触发：重算该用户目标年份统计，丢掉当天图片缓存后重新渲染。"""
+    now = ensure_yearly_open(now)
     user_id = userstruct["id"]
-    cache_path = _cache_path("user", user_id)
+    year = get_yearly_target_year(now)
+    cache_path = _cache_path("user", user_id, year=year, now=now)
 
-    await asyncio.to_thread(refresh_user_yearly_stats, user_id)
+    await asyncio.to_thread(refresh_user_yearly_stats, user_id, year)
     if cache_path.exists():
         cache_path.unlink()
 
-    return await calculate_user_yearly(userstruct)
+    return await calculate_user_yearly(userstruct, now=now)
 
 
-async def calculate_group_yearly(group_id):
+async def calculate_group_yearly(group_id, now=None):
 
-    year = _current_year()
-    cache_path = _cache_path("group", group_id)
+    now = ensure_yearly_open(now)
+    year = get_yearly_target_year(now)
+    cache_path = _cache_path("group", group_id, year=year, now=now)
 
     if cache_path.exists():
         logging.info(f"命中本群年度总结当日缓存: {cache_path}")
@@ -313,7 +322,7 @@ async def calculate_group_yearly(group_id):
         raise ValueError("本群还没有绑定的玩家哦")
 
     # 读预计算表并合并(毫秒级)，直接同步执行
-    raw = get_group_yearly_pass_stats(user_ids)
+    raw = get_group_yearly_pass_stats(user_ids, year=year)
     summary = _first(raw["summary"]) if raw else None
 
     if not summary or summary["count"] == 0:
